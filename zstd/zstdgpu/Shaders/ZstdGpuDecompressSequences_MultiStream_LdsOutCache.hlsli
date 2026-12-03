@@ -23,10 +23,6 @@
  * Author(s):   Pavel Martishevsky (pamartis@microsoft.com)
  */
 
-#ifdef __XBOX_SCARLETT
-#define __XBOX_ENABLE_WAVE32 1
-#endif
-
 #ifndef kzstdgpu_DecompressSequences_LdsStoreCache_DwCount
 #   error 'kzstdgpu_DecompressSequences_LdsStoreCache_DwCount' must be defined before including this '.hlsli'
 #endif

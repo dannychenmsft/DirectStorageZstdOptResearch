@@ -23,15 +23,9 @@
 #include "zstdgpu.h"
 #include "zstdgpu_shaders.h"
 
-#if defined(_GAMING_XBOX_SCARLETT)
-#   include <d3d12_xs.h>
-#elif defined(_GAMING_XBOX_XBOXONE)
-#   include <d3d12_x.h>
-#else
-#   include <d3d12.h>
-#   include <dxgi1_6.h>
-#   include <dxgidebug.h>
-#endif
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <dxgidebug.h>
 
 #include "zstdgpu_assert.h"
 
@@ -1004,20 +998,11 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
         context->DecompressSequencesFseArena_StreamsPerGroup = 0;
-#if defined(_GAMING_XBOX)
-        context->executeIndirectWorkaround = false;
-#else
         // Certain GPUs don't honor root constants set on the command list for an indirect dispatch whose
-        // command signature also sets root constants, so on PC every indirect dispatch uses a dispatch-only
+        // command signature also sets root constants, so every indirect dispatch uses a dispatch-only
         // command signature (see zstdgpu_DispatchExecuteIndirectWorkaround).
         context->executeIndirectWorkaround = true;
-#endif
 
-#if defined(_GAMING_XBOX_SCARLETT)
-        ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_SingleStream_LdsFseCache32);
-        context->DecompressSequences_StreamsPerGroup = 1;
-        ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
-#else
         D3D12_FEATURE_DATA_D3D12_OPTIONS1 featureOptions1;
         D3D12AID_CHECK(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, ZSTDGPU_WARN_DISABLE_MSVC(6001, &featureOptions1), sizeof(featureOptions1)));
         ZSTDGPU_ASSERT(featureOptions1.Int64ShaderOps); // 64-bit integer shader ops required for Forward_BitBuffer
@@ -1093,7 +1078,6 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
                 ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences32);
             }
         }
-#endif
         #undef ZSTDGPU_KERNEL_GET
         #undef ZSTDGPU_KERNEL_MAP
 

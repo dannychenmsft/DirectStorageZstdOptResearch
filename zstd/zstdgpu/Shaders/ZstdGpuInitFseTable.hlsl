@@ -19,16 +19,8 @@
 
 #define ZSTD_BITCNT_NSTATE_METHOD_REFERENCE 0
 #define ZSTD_BITCNT_NSTATE_METHOD_DEFAULT 1
-#define ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL 2  // doesn't work on XBOX for now
+#define ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL 2
 #define ZSTD_BITCNT_NSTATE_METHOD ZSTD_BITCNT_NSTATE_METHOD_DEFAULT
-
-#if defined(__XBOX_SCARLETT)
- //#   define __XBOX_ENABLE_WAVE32 1
-#   if !defined(__XBOX_ENABLE_WAVE32) || (__XBOX_ENABLE_WAVE32 == 0)
-#       undef kzstdgpu_WaveSize_Min
-#       define kzstdgpu_WaveSize_Min 64
-#   endif
-#endif
 
 #define kzstdgpu_WaveCountMax_InitFseTable (kzstdgpu_TgSizeX_InitFseTable / kzstdgpu_WaveSize_Min)
 

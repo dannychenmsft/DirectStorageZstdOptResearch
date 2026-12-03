@@ -1433,7 +1433,6 @@ static int demoRun(void *demoCtx)
     uint64_t                   &freqGpuClocks                = ctx->freqGpuClocks;
     FILE                      *&csvFile                      = ctx->csvFile;
 
-    bool extMem = false;
     bool blkCnt = false;
     bool forceEstBlk = false;
     bool seqCnt = false;
@@ -1597,10 +1596,6 @@ static int demoRun(void *demoCtx)
                 {
                     nextRepCount = true;
                 }
-                else if (0 == wcscmp(argv[argi], L"--ext-mem"))
-                {
-                    extMem = true;
-                }
                 else if (0 == wcscmp(argv[argi], L"--blk-cnt"))
                 {
                     blkCnt = true;
@@ -1673,10 +1668,11 @@ static int demoRun(void *demoCtx)
             }
             /*
              *  --force-est-blk deliberately reproduces the UNSOUND sizing hazard so the reporting
-             *  path can be exercised. It suppresses the exact host pre-scan and opts in to estimated
-             *  block counts, which can fall far short on real content. The decode is then
-             *  expected to be WRONG -- the point is that it must now say so through the frame status
-             *  buffer rather than exiting 0 with corrupt output.
+             *  path can be exercised. It drops the exact block counts of the host pre-scan, so
+             *  without --out-slots the session sizes its per-type block slots from the default
+             *  allowance instead. On a dispatch with more blocks of a type than that, the decode is
+             *  WRONG -- the point is that it must say so through the frame status buffer rather
+             *  than exiting 0 with corrupt output.
              */
             if (forceEstBlk)
             {
@@ -1708,6 +1704,13 @@ static int demoRun(void *demoCtx)
                 ctx->retv = 1;
                 return 0;
             }
+            if (simGpu && !perStage && (ssm || seqCnt))
+            {
+                debugPrint(L"[ERROR] '--sim-gpu' cannot be combined with '--ssm' or '--seq-cnt' without '--per-stage': a "
+                           L"session submission keeps no per-stage intermediates. Use '--per-stage --seq-cnt' instead.\n");
+                ctx->retv = 1;
+                return 0;
+            }
             if (perStage && ssm)
             {
                 debugPrint(L"[ERROR] '--per-stage' cannot be combined with '--ssm': single submission records every stage "
@@ -1728,13 +1731,12 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--d3d-gbv                 [Optional] Enables D3D12 GPU-Based Validation (implies --d3d-dbg).\n");
                 debugPrint(L"\t--d3d-gfx                 [Optional] Enables D3D12 Graphics queue (DIRECT), otherwise COMPUTE (by default).\n");
                 debugPrint(L"\t--run-cnt <count>         [Optional] The number of times to repeat the experiment.\n");
-                debugPrint(L"\t--ext-mem                 [Optional] Enables external heaps so the library doesn't create them. With --ssm, --seq-cnt or --out-kb, decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself.\n");
                 debugPrint(L"\t--blk-cnt                 [Optional] Uses SetupFrameInfoConstants path (user-specified block counts from CPU pre-scan).\n");
     debugPrint(L"\t--force-est-blk           [Optional, diagnostic] Forces '--ssm' to use ESTIMATED block counts instead of the exact\n");
     debugPrint(L"\t                                     pre-scan. The estimate is unsound, so the decode is expected to be WRONG; the\n");
     debugPrint(L"\t                                     point is that the frame status buffer must report it. Never use for real work.\n");
-                debugPrint(L"\t--seq-cnt                 [Optional] Also uses SetupBlockInfoConstants (implies --blk-cnt). Merges all stages into single submission.\n");
-                debugPrint(L"\t--per-stage               [Optional] Submits stage by stage (zstdgpu_Submit{With,}{Internal,External}Memory per stage) even when no stage needs a readback, e.g. with --seq-cnt. Cannot be combined with --ssm.\n");
+                debugPrint(L"\t--seq-cnt                 [Optional] Merges all stages into single submission (implies --blk-cnt). With --per-stage (and without --out-kb), also uses SetupBlockInfoConstants so no stage needs a counter readback. Unless --per-stage is set, any of --ssm, --seq-cnt or --out-kb decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself.\n");
+                debugPrint(L"\t--per-stage               [Optional] Submits stage by stage (zstdgpu_SubmitWithExternalMemory per stage) even when no stage needs a readback, e.g. with --seq-cnt. Cannot be combined with --ssm.\n");
                 debugPrint(L"\t--prf-lvl <0, 1, 2>       [Optional] Chooses the level of profiling: 0 - overall bandwidth in GB/s, 1 - stage cost, 2 - internal pass cost.\n");
                 debugPrint(L"\t--idx-{min,max} <number>  [Optional] Chooses the {minimal, maximal} index of the frame to decompress in multi-frame .zst file. Both values are clamped to the number of available frames.\n");
                 debugPrint(L"\t--frame-batch-count <n>   [Optional] Tiles the working set into batches of <n> frames each (one batch per GPU dispatch); the whole set is decoded batch by batch. Default: one batch covering all frames. Latency/bandwidth are reported per batch, plus a pooled total (P50 latency / median bandwidth across the batches, excluding a partial final batch).\n");
@@ -1743,7 +1745,7 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--out-csv <path to .csv>  [Optional] Outputs performance information into CSV file.\n");
                 debugPrint(L"\t--ssm                     [Optional] Forces single-submission mode. Uses exact block counts from the cheap block-header pre-scan plus a provable literal/sequence scratch bound derived from the decompressed size.\n");
                 debugPrint(L"\t--warmup                  [Optional] Runs a fixed warmup period (~10s) before measuring; warmup runs are excluded from the [PERF] stdout statistics.\n");
-                debugPrint(L"\t--out-kb <KB>             [Optional] Partial decode: each request produces at most <KB> KiB of output (plus the block that crosses the limit), resuming a frame across requests (zstdgpu_SetupPartialDecode; with --ext-mem, the session's output budget per dispatch). Requests are planned from frame sizes only. With --chk-gpu, every frame is compared with the reference after its batch's last request.\n");
+                debugPrint(L"\t--out-kb <KB>             [Optional] Partial decode: each request produces at most <KB> KiB of output (plus the block that crosses the limit), resuming a frame across requests (zstdgpu_SetupPartialDecode; without --per-stage, the session's output budget per dispatch). Requests are planned from frame sizes only. With --chk-gpu, every frame is compared with the reference after its batch's last request.\n");
                 debugPrint(L"\t--out-slots <count>       [Optional] With --out-kb, the block slots of every request (default: zstdgpu_PartialDecodeBlockSlotCount; with a session, roughly the slots of each dispatch). Content with more blocks than that per request reports BlockCountExceeded.\n");
                 if (badArg)
                 {
@@ -1936,11 +1938,11 @@ static int demoRun(void *demoCtx)
     zstdgpu_FrameInfo     *batchFrameInfo = (zstdgpu_FrameInfo *)malloc(sizeof(zstdgpu_FrameInfo) * frameCapacity);
 
     /*
-     *  --ext-mem with single submission (--ssm, --seq-cnt or --out-kb) decodes through a session
+     *  Single submission (--ssm, --seq-cnt or --out-kb) without --per-stage decodes through a session
      *  (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which splits the
      *  batch into dispatches of the session's output budget itself.
      */
-    const bool useSession = extMem && !perStage && (ssm || seqCnt || 0 != outBudgetBytes);
+    const bool useSession = !perStage && (ssm || seqCnt || 0 != outBudgetBytes);
 
     // --out-kb without a session: every batch is decoded as a series of partial-decode requests (see the batch loop).
     const bool partial = 0 != outBudgetBytes && !useSession;
@@ -2031,7 +2033,7 @@ static int demoRun(void *demoCtx)
 
     uint32_t stageCount = 0;
 
-    // NOTE(pamartis): This variable is needed to support '--ext-mem' demo mode supplying into zstdgpu library
+    // NOTE(pamartis): This variable is needed to test supplying into zstdgpu library
     // 'compressed' data and 'meta' (references) to zstd frames -- as pre-loaded into VMEM buffers
     // TODO(pamartis): Expose this option as command line option
     const volatile uint32_t testSourceInGpuMemory = 0u;
@@ -2061,14 +2063,6 @@ static int demoRun(void *demoCtx)
 
         ZSTDGPU_DEMO_SETUP(zstdgpu_SetupInputsAsFramesInGpuMemory, &stageCount, perRequestContext, zstdCompressedFramesMemory.bufGpu, zstdCompressedFramesMemorySizeInBytes, zstdCompressedFramesRefs.bufGpu, fbInfo.frameCount);
 
-        if (ssm)
-        {
-            ZSTDGPU_DEMO_SETUP(zstdgpu_SetupAllStageSubmission, perRequestContext);
-        }
-        if (forceEstBlk)
-        {
-            ZSTDGPU_DEMO_SETUP(zstdgpu_SetupAllowEstimatedBlockCounts, perRequestContext);
-        }
         if (blkCnt)
         {
             // See the batched path below: the library rejects an all-zero block
@@ -2342,18 +2336,10 @@ static int demoRun(void *demoCtx)
             defaultUploadCallbackUserData[0] = (void *)stagedPtr;
             defaultUploadCallbackUserData[1] = (void *)(batchInRefs + reqLo);
             ZSTDGPU_DEMO_SETUP(zstdgpu_SetupInputsAsFramesInCpuMemory, &stageCount, perRequestContext, reqCount, batchSpanAl, zstdgpu_DefaultUploadCallback, defaultUploadCallbackUserData);
-            if (ssm)
-            {
-                ZSTDGPU_DEMO_SETUP(zstdgpu_SetupAllStageSubmission, perRequestContext);
-            }
             if (partial)
             {
                 const uint32_t slots = (0 != outSlots) ? outSlots : zstdgpu_PartialDecodeBlockSlotCount(reqBudget, reqCount);
                 ZSTDGPU_DEMO_SETUP(zstdgpu_SetupPartialDecode, perRequestContext, zstdResumeRecord.bufGpu, reqResume, reqLimit, reqBudget, slots);
-            }
-            if (forceEstBlk)
-            {
-                ZSTDGPU_DEMO_SETUP(zstdgpu_SetupAllowEstimatedBlockCounts, perRequestContext);
             }
             if (blkCnt && !partial)
             {
@@ -2488,43 +2474,43 @@ static int demoRun(void *demoCtx)
                         return 0;
                     }
                 }
-                else if (0 == zstdgpu_IsAnyStageReadbackRequired(perRequestContext) && !perStage)
-                {
-                    // Single submission into external memory goes through the session above.
-                    ZSTDGPU_ASSERT(!extMem);
-                    zstdgpu_SubmitAllStagesWithInternalMemory(perRequestContext, cmdList);
-                }
                 else
                 {
                     uint32_t *const ReadbackTimestamp[2] = { &Readback0_Stamp, &Readback1_Stamp };
                     for (uint32_t stageIndex = 0; stageIndex < 3; ++stageIndex)
                     {
-                        if (extMem /** a scenario with supplying external memory */)
+                        uint64_t defaultHeapSizeReq = 0;
+                        uint64_t uploadHeapSizeReq = 0;
+                        uint64_t readbackHeapSizeReq = 0;
+                        uint32_t descriptorCountReq = 0;
+
+                        ZSTDGPU_ENUM(Status) stageStatus = zstdgpu_GetGpuMemoryRequirement(&defaultHeapSizeReq, &uploadHeapSizeReq, &readbackHeapSizeReq, &descriptorCountReq, perRequestContext, stageIndex);
+                        if (ZSTDGPU_ENUM_CONST(StatusSuccess) != stageStatus)
                         {
-                            uint64_t defaultHeapSizeReq = 0;
-                            uint64_t uploadHeapSizeReq = 0;
-                            uint64_t readbackHeapSizeReq = 0;
-                            uint32_t descriptorCountReq = 0;
-
-                            zstdgpu_GetGpuMemoryRequirement(&defaultHeapSizeReq, &uploadHeapSizeReq, &readbackHeapSizeReq, &descriptorCountReq, perRequestContext, stageIndex);
-
-                            RECREATE_HEAP(default, stageIndex)
-                            RECREATE_HEAP(upload, stageIndex)
-                            RECREATE_HEAP(readback, stageIndex)
-
-                            if (descriptorCountReq > descriptorCount[stageIndex])
-                            {
-                                D3D12AID_SAFE_RELEASE(descriptorHeap[stageIndex]);
-                                descriptorHeap[stageIndex] =  d3d12aid_DescriptorHeap_Create(device, descriptorCountReq, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
-                                descriptorCount[stageIndex] = descriptorCountReq;
-                            }
-
-                            zstdgpu_SubmitWithExternalMemory(perRequestContext, stageIndex, cmdList, defaultHeap[stageIndex], 0, uploadHeap[stageIndex], 0, readbackHeap[stageIndex], 0, descriptorHeap[stageIndex], 0);
+                            debugPrint(L"[FAIL] zstdgpu_GetGpuMemoryRequirement failed (status %u, stage %u, batch %u).\n", (uint32_t)stageStatus, stageIndex, b);
+                            ctx->retv = 1;
+                            return 0;
                         }
-                        else
+
+                        RECREATE_HEAP(default, stageIndex)
+                        RECREATE_HEAP(upload, stageIndex)
+                        RECREATE_HEAP(readback, stageIndex)
+
+                        if (descriptorCountReq > descriptorCount[stageIndex])
                         {
-                            zstdgpu_SubmitWithInternalMemory(perRequestContext, stageIndex, cmdList);
+                            D3D12AID_SAFE_RELEASE(descriptorHeap[stageIndex]);
+                            descriptorHeap[stageIndex] =  d3d12aid_DescriptorHeap_Create(device, descriptorCountReq, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
+                            descriptorCount[stageIndex] = descriptorCountReq;
                         }
+
+                        stageStatus = zstdgpu_SubmitWithExternalMemory(perRequestContext, stageIndex, cmdList, defaultHeap[stageIndex], 0, uploadHeap[stageIndex], 0, readbackHeap[stageIndex], 0, descriptorHeap[stageIndex], 0);
+                        if (ZSTDGPU_ENUM_CONST(StatusSuccess) != stageStatus)
+                        {
+                            debugPrint(L"[FAIL] zstdgpu_SubmitWithExternalMemory failed (status %u, stage %u, batch %u).\n", (uint32_t)stageStatus, stageIndex, b);
+                            ctx->retv = 1;
+                            return 0;
+                        }
+
                         if (stageIndex < 2 && zstdgpu_IsReadbackRequired(perRequestContext, stageIndex))
                         {
                             d3d12aid_Timestamp_PushScope(*ReadbackTimestamp[stageIndex], timestamps, cmdList,

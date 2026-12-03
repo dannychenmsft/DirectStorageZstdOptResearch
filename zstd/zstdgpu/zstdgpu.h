@@ -144,8 +144,8 @@ ZSTDGPU_API zstdgpu_Status zstdgpu_DestroyPerRequestContext(void **outMemoryBloc
 
 /**
  *  @brief      A callback that is going to be called during execution of `zstdgpu_SubmitWithExternalMemory`
- *              or `zstdgpu_SubmitWithInternalMemory` with `stageIndex == 0` in order to let the calling
- *              site of those two functions to load into CPU-mapped memory of UPLOAD or GPU_UPLOAD heap -- a memory block
+ *              with `stageIndex == 0` in order to let the calling site of that function
+ *              to load into CPU-mapped memory of UPLOAD or GPU_UPLOAD heap -- a memory block
  *              containing compressed Zstd frames and a buffer with the offset and the size of each compressed Zstd frame in
  *              the memory block with compressed Zstd frames.
  *
@@ -171,8 +171,8 @@ typedef void zstdgpu_UploadFrames(void *dstFramesMemory, uint32_t dstFramesMemor
  *  @param[in]  inPerRequestContext     A context holding necessary state per decompression request.
  *  @param[in]  frameCount              The total number of compressed Zstd frames that are going to be decompressed.
  *  @param[in]  framesMemorySizeInBytes The total number of bytes the block with compressed Zstd frames requires (it is fine to have a buffer with non-adjacent frames)
- *  @param[in]  uploadCallback          A pointer to a callback that is going to be called during the execution of `zstdgpu_SubmitWithExternalMemory` or `zstdgpu_SubmitWithInternalMemory` with `stageIndex == 0`
- *                                      in order to let the calling site of those two functions to upload the memory block with compressed Zstd frames and the offset and the size for each compressed Zstd frame in that block.
+ *  @param[in]  uploadCallback          A pointer to a callback that is going to be called during the execution of `zstdgpu_SubmitWithExternalMemory` with `stageIndex == 0`
+ *                                      in order to let the calling site of that function to upload the memory block with compressed Zstd frames and the offset and the size for each compressed Zstd frame in that block.
  *  @param[in]  uploadUserdata          A pointer to a userdata passed into `uploadCallback`
  *
  *  @see `zstdgpu_UploadFrames`
@@ -338,13 +338,6 @@ ZSTDGPU_API uint32_t zstdgpu_IsAnyStageReadbackRequired(zstdgpu_PerRequestContex
  *              previous stage and that stage failed with `kzstdgpu_StatusResourceCreationFailed`.
  */
 ZSTDGPU_API zstdgpu_Status zstdgpu_GetGpuMemoryRequirement(uint64_t *outDefaultHeapByteCount, uint64_t *outUploadHeapByteCount, uint64_t *outReadbackHeapByteCount, uint32_t *outShaderVisibleDescriptorCount, zstdgpu_PerRequestContext inPerRequestContext, uint32_t stageIndex);
-
-/**
- *  @brief      Returns memory requirement for each heap type for all submission stages for a given `zstdgpu_PerRequestContext`
- *
- *  @note       It's valid to call this function only when `zstdgpu_IsAnyStageReadbackRequired` returns `0`
- */
-ZSTDGPU_API zstdgpu_Status zstdgpu_GetAllStageGpuMemoryRequirement(uint64_t *outDefaultHeapByteCount, uint64_t *outUploadHeapByteCount, uint64_t *outReadbackHeapByteCount, uint32_t *outShaderVisibleDescriptorCount, zstdgpu_PerRequestContext inPerRequestContext);
 
 /**
  *  @brief      Submits all required decompression commands into a command list for a given `stageIndex` with externally
@@ -519,28 +512,3 @@ ZSTDGPU_API zstdgpu_Status zstdgpu_SubmitAllStagesWithExternalMemory(uint64_t *o
                                                                      struct ID3D12Resource *outFrames,
                                                                      const zstdgpu_OffsetAndSize *outFramesCpu,
                                                                      struct ID3D12Resource *frameStatus);
-
-/**
- *  @brief      Submits all required decompression commands into a command list for a given `stageIndex` with internally
- *              allocated memory.
- *
- *  @note       The caller must wait for GPU idle before calling this function if `zstdgpu_IsReadbackRequired` return `1`
- *              for `stageIndex` supplied into this function.
- *
- *  @note       Returns `kzstdgpu_StatusResourceCreationFailed` without recording any commands if a heap, resource or
- *              descriptor heap could not be created, or a resource could not be mapped (for example, after device
- *              removal). Do not submit later stages of the request after a failure.
- */
-ZSTDGPU_API zstdgpu_Status zstdgpu_SubmitWithInternalMemory(zstdgpu_PerRequestContext inPerRequestContext, uint32_t stageIndex, struct ID3D12GraphicsCommandList *cmdList);
-
-/**
- *  @brief      Submits all required decompression commands into a command list for all stages (single-submission mode)
- *              with internally allocated memory.
- *
- *  @note       It's valid to call this function only when `zstdgpu_IsAnyStageReadbackRequired` returns `0`
- *
- *  @note       Returns `kzstdgpu_StatusResourceCreationFailed` without recording any commands if a heap, resource or
- *              descriptor heap could not be created, or a resource could not be mapped (for example, after device
- *              removal).
- */
-ZSTDGPU_API zstdgpu_Status zstdgpu_SubmitAllStagesWithInternalMemory(zstdgpu_PerRequestContext inPerRequestContext, struct ID3D12GraphicsCommandList *cmdList);

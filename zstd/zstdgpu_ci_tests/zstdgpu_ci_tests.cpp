@@ -13,9 +13,11 @@
 // under the content path:
 //
 //   ZstdGpuCorrectnessTests — These scenarios are executed over the corpus in batches (where appropriate) 
-//     - ExternalMemory     : --chk-gpu --ext-mem
-//     - ExternalMemorySeq  : --chk-gpu --ext-mem --seq-cnt
+//     - ExternalMemory     : --chk-gpu
+//     - ExternalMemorySeq  : --chk-gpu --seq-cnt
 //     - D3D12DebugLayerSeq : --chk-gpu --d3d-dbg --seq-cnt  (skipped on ARM)
+//   The demo always decodes into caller-supplied (external) heaps, so no scenario
+//   needs a memory-mode flag.
 //
 //   ZstdGpuDemoTests — per-file scenarios (one .zst file per parameter):
 //
@@ -714,12 +716,12 @@ class ZstdGpuPerfTests : public ::testing::Test
 
 TEST_P(ZstdGpuCorrectnessTests, ExternalMemory)
 {
-    RunBatchedCorrectnessTest(GetParam(), {"--chk-gpu", "--ext-mem"});
+    RunBatchedCorrectnessTest(GetParam(), {"--chk-gpu"});
 }
 
 TEST_P(ZstdGpuCorrectnessTests, ExternalMemorySeq)
 {
-    RunBatchedCorrectnessTest(GetParam(), {"--chk-gpu", "--ext-mem", "--seq-cnt"});
+    RunBatchedCorrectnessTest(GetParam(), {"--chk-gpu", "--seq-cnt"});
 }
 
 TEST_P(ZstdGpuCorrectnessTests, D3D12DebugLayerSeq)

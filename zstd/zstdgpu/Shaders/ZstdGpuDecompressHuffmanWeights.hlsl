@@ -18,10 +18,6 @@
 #include "../zstdgpu_shaders.h"
 #include "../srt_headers/ZstdGpuSrt_DecompressHuffmanWeights.h"
 
-#ifdef __XBOX_SCARLETT
-#define __XBOX_ENABLE_WAVE32 1
-#endif
-
 [RootSignature(ZSTDGPU_SRT_RS_DecompressHuffmanWeights)]
 [numthreads(kzstdgpu_TgSizeX_DecompressHuffmanWeights, 1, 1)]
 void main(uint2 groupId : SV_GroupID, uint32_t i : SV_GroupThreadId)

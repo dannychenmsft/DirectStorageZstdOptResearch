@@ -678,7 +678,7 @@ public:
         uint32_t slots;
     };
 
-    // Decodes one request on `req`, staged and with library-owned memory, as a partial decode when
+    // Decodes one request on `req`, staged and with caller-owned heaps, as a partial decode when
     // `partial` is given (and a whole decode, with any previous resume record detached, otherwise).
     // Returns the per-frame statuses and decoded frames. `blockInfo`, when given, is passed to
     // zstdgpu_SetupBlockInfoConstants as {literal bytes, sequences}. `sharedOutput`, when given, is
@@ -726,8 +726,17 @@ public:
 
         for (uint32_t stage = 0; stage < stageCount; ++stage)
         {
+            uint64_t defaultBytes = 0, uploadBytes = 0, readbackBytes = 0;
+            uint32_t descriptors = 0;
+            EXPECT_EQ(kzstdgpu_StatusSuccess, zstdgpu_GetGpuMemoryRequirement(&defaultBytes, &uploadBytes, &readbackBytes, &descriptors, req, stage));
+            com_ptr<ID3D12Heap> defaultHeap = 0 != defaultBytes ? NewHeap(defaultBytes, D3D12_HEAP_TYPE_DEFAULT) : nullptr;
+            com_ptr<ID3D12Heap> uploadHeap = 0 != uploadBytes ? NewHeap(uploadBytes, D3D12_HEAP_TYPE_UPLOAD) : nullptr;
+            com_ptr<ID3D12Heap> readbackHeap = 0 != readbackBytes ? NewHeap(readbackBytes, D3D12_HEAP_TYPE_READBACK) : nullptr;
+            com_ptr<ID3D12DescriptorHeap> descriptorHeap = 0 != descriptors ? NewShaderVisibleHeap(descriptors) : nullptr;
+
             m_commandList->Reset(m_commandAllocator.get(), nullptr);
-            EXPECT_EQ(kzstdgpu_StatusSuccess, zstdgpu_SubmitWithInternalMemory(req, stage, m_commandList.get()));
+            EXPECT_EQ(kzstdgpu_StatusSuccess, zstdgpu_SubmitWithExternalMemory(req, stage, m_commandList.get(), defaultHeap.get(), 0, uploadHeap.get(), 0,
+                                                                               readbackHeap.get(), 0, descriptorHeap.get(), 0));
             m_commandList->Close();
             ExecuteCommandListsSynchronously(m_commandList.get());
         }

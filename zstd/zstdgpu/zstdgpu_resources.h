@@ -246,10 +246,6 @@ typedef struct zstdgpu_ResourceDataGpu
     uint64_t gpuOnly_HeapOffset[kzstdgpu_ResourceAllocation_StageCount];
     uint64_t cpu2Gpu_HeapOffset[kzstdgpu_ResourceAllocation_StageCount];
     uint64_t gpu2Cpu_HeapOffset[kzstdgpu_ResourceAllocation_StageCount];
-
-    uint64_t gpuOnly_ByteCount[kzstdgpu_ResourceAllocation_StageCount];
-    uint64_t cpu2Gpu_ByteCount[kzstdgpu_ResourceAllocation_StageCount];
-    uint64_t gpu2Cpu_ByteCount[kzstdgpu_ResourceAllocation_StageCount];
 } zstdgpu_ResourceDataGpu;
 
 #endif /** ZSTDGPU_DISABLE_RESOURCE_DATA_GPU */
@@ -601,10 +597,6 @@ static void zstdgpu_ResourceDataGpu_InitZero(zstdgpu_ResourceDataGpu *outResData
         outResData->gpuOnly_HeapOffset[stage] = 0;
         outResData->cpu2Gpu_HeapOffset[stage] = 0;
         outResData->gpu2Cpu_HeapOffset[stage] = 0;
-
-        outResData->gpuOnly_ByteCount[stage] = 0;
-        outResData->cpu2Gpu_ByteCount[stage] = 0;
-        outResData->gpu2Cpu_ByteCount[stage] = 0;
     }
 
     #define ZSTDGPU_BUFFER(type, name) outResData->gpuOnly.name = NULL;
@@ -618,22 +610,6 @@ static void zstdgpu_ResourceDataGpu_InitZero(zstdgpu_ResourceDataGpu *outResData
     #define ZSTDGPU_BUFFER(type, name) outResData->gpu2Cpu.name = NULL; outResData->gpu2Cpu.name##Cpu = NULL;
         ZSTDGPU_ALL_BUFFERS_LIST_READBACK()
     #undef  ZSTDGPU_BUFFER
-}
-
-static void zstdgpu_ResourceDataGpu_InitHeap(zstdgpu_ResourceDataGpu *outResData, const zstdgpu_ResourceInfo *info, ID3D12Device *device, uint32_t stageIndex)
-{
-    #define INIT_HEAP(name, stage, type)                                                        \
-        if (NULL == outResData->name##_Heap[stage] && 0 != info->name##_ByteCount[stage])       \
-        {                                                                                       \
-            outResData->name##_Heap[stage] = d3d12aid_Heap_Create_WithHeapTypeAndFlags(device, info->name##_ByteCount[stage], 0, D3D12_HEAP_TYPE_##type, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS);\
-            outResData->name##_ByteCount[stage] = info->name##_ByteCount[stage];                \
-        }
-
-        INIT_HEAP(gpuOnly, stageIndex, DEFAULT)
-        INIT_HEAP(cpu2Gpu, stageIndex, UPLOAD)
-        INIT_HEAP(gpu2Cpu, stageIndex, READBACK)
-
-    #undef INIT_HEAP
 }
 
 static void zstdgpu_ResourceDataGpu_ReInitInputExternal(zstdgpu_ResourceDataGpu *outResData, ID3D12Resource *compressedFrameData, ID3D12Resource *compressedFrameRefs)
@@ -854,69 +830,6 @@ static uint32_t zstdgpu_ResourceDataGpu_Init(zstdgpu_ResourceDataGpu *outResData
     success = success && zstdgpu_ResourceDataGpu_Init_CpuToGpu(outResData, info, device, stageIndex);
     success = success && zstdgpu_ResourceDataGpu_Init_GpuToCpu(outResData, info, device, stageIndex);
     return success;
-}
-
-static uint64_t zstdgpu_ResourceDataGpu_GetBufferByteSize(ID3D12Resource *buffer)
-{
-    return NULL != buffer ? buffer->GetDesc().Width : 0;
-}
-
-// Returns 1 if every buffer of a given stage that the current layout needs already exists and is large enough.
-// Buffers stay at the heap offsets of the layout they were created with, so a stage reuses either all of them or none.
-static uint32_t zstdgpu_ResourceDataGpu_CanReuseBuffers(const zstdgpu_ResourceDataGpu *resData, const zstdgpu_ResourceInfo *info, uint32_t stageIndex)
-{
-    #define ZSTDGPU_BUFFER(type, name)                                                                      \
-        if (zstdgpu_ResourceDataGpu_GetBufferByteSize(resData->gpuOnly.name) < info->name##_ByteSizeInternal) \
-            return 0;
-        if (stageIndex == 0)
-        {
-            ZSTDGPU_ALL_BUFFERS_LIST_STAGE_0()
-        }
-        else if (stageIndex == 1)
-        {
-            ZSTDGPU_ALL_BUFFERS_LIST_STAGE_1()
-        }
-        else if (stageIndex == 2)
-        {
-            ZSTDGPU_ALL_BUFFERS_LIST_STAGE_2()
-        }
-    #undef  ZSTDGPU_BUFFER
-
-    #define ZSTDGPU_BUFFER(type, name)                                                                      \
-        if (zstdgpu_ResourceDataGpu_GetBufferByteSize(resData->cpu2Gpu.name) < info->name##_ByteSizeInternal) \
-            return 0;
-        if (stageIndex == 0)
-        {
-            ZSTDGPU_BUFFERS_LIST_UPLOAD_STAGE_0()
-        }
-        else if (stageIndex == 1)
-        {
-            ZSTDGPU_BUFFERS_LIST_UPLOAD_STAGE_1()
-        }
-        else if (stageIndex == 2)
-        {
-            ZSTDGPU_BUFFERS_LIST_UPLOAD_STAGE_2()
-        }
-    #undef  ZSTDGPU_BUFFER
-
-    #define ZSTDGPU_BUFFER(type, name)                                                                          \
-        if (zstdgpu_ResourceDataGpu_GetBufferByteSize(resData->gpu2Cpu.name) < ZSTDGPU_GPU2CPU_BYTE_SIZE(info, name)) \
-            return 0;
-        if (stageIndex == 0)
-        {
-            ZSTDGPU_BUFFERS_LIST_READBACK_STAGE_0()
-        }
-        else if (stageIndex == 1)
-        {
-            ZSTDGPU_BUFFERS_LIST_READBACK_STAGE_1()
-        }
-        else if (stageIndex == 2)
-        {
-            ZSTDGPU_BUFFERS_LIST_READBACK_STAGE_2()
-        }
-    #undef  ZSTDGPU_BUFFER
-
-    return 1;
 }
 
 // Releases the buffers of a given stage and keeps its heaps.

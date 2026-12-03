@@ -22,10 +22,6 @@
 
 #include "../srt_headers/ZstdGpuSrt_ParseCompressedBlocks.h"
 
-#ifdef __XBOX_SCARLETT
-#define __XBOX_ENABLE_WAVE32 1
-#endif
-
 [RootSignature(ZSTDGPU_SRT_RS_ParseCompressedBlocks)]
 [numthreads(kzstdgpu_TgSizeX_ParseCompressedBlocks, 1, 1)]
 void main(uint2 groupId : SV_GroupId, uint threadId : SV_GroupThreadId)

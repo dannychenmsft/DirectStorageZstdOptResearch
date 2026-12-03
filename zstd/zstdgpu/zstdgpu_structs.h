@@ -577,89 +577,45 @@ static const uint32_t kzstdgpu_DispatchSlot_PropagateFseIndex            = 22;
 static const uint32_t kzstdgpu_DispatchSlot_Memset_CmpBlockCount         = 23;
 static const uint32_t kzstdgpu_DispatchSlot_Count                        = 24;
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_DispatchSlot_CmdsPerSlot                  = 1;
-#else
 static const uint32_t kzstdgpu_DispatchSlot_CmdsPerSlot                  = 2;
-#endif
 
 static const uint32_t kzstdgpu_DispatchSlot_CmdStrideInUInt32            = 5;  // tgOffset, workItemCount, X, Y, Z
-static const uint32_t kzstdgpu_DispatchSlot_StrideInUInt32               = kzstdgpu_DispatchSlot_CmdsPerSlot * kzstdgpu_DispatchSlot_CmdStrideInUInt32;  // 10 (PC), 5 (Xbox)
+static const uint32_t kzstdgpu_DispatchSlot_StrideInUInt32               = kzstdgpu_DispatchSlot_CmdsPerSlot * kzstdgpu_DispatchSlot_CmdStrideInUInt32;  // 10
 
 // NOTE(pamartis):
 //      We use macro here to make sure we can use them to compile-out
 //      `groupshared` variables in HLSL which doesn't give other options.
 //
-#if defined(_GAMING_XBOX_SCARLETT) || defined(__XBOX_SCARLETT)
-#    define kzstdgpu_WaveSize_Min 32
-#elif defined(_GAMING_XBOX_XBOXONE) || defined(__XBOX_ONE)
-#    define kzstdgpu_WaveSize_Min 64
-#else
-#    define kzstdgpu_WaveSize_Min 4
-#endif
+#define kzstdgpu_WaveSize_Min 4
 
-// NOTE(pamartis): for initialization, we aim one-wave threadgroups. On PC we choose 32 lanes.
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_InitCounters = 64;
-#else
+// NOTE(pamartis): for initialization, we aim one-wave threadgroups. We choose 32 lanes.
 static const uint32_t kzstdgpu_TgSizeX_InitCounters = 32;
-#endif
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_PrefixSum = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_PrefixSum = 32;
-#endif
 
 static const uint32_t kzstdgpu_TgSizeX_ParseCompressedBlocks = 32;
 
 // NOTE(pamartis): Propagation works at wave-level through `WaveReadLaneAt` wave intrinsic,
 // however, we limit the size of threadgroup to be 32 because it's the maximal safe number of lanes
 // `WaveReadLaneAt` works reliably.
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
 static const uint32_t kzstdgpu_TgSizeX_PropagateFseIndex = 32;
-#else
-static const uint32_t kzstdgpu_TgSizeX_PropagateFseIndex = 32;
-#endif
 
 static const uint32_t kzstdgpu_TgSizeX_Memset = 64;
 
 // NOTE(pamartis): The rationale behind the below choice of TG sizes is the following
-//      On Xbox, we aim widest available wave size to help with cross-lane operations
-//      and rely on single wave per TG, so we don't waste time on cross-wave synchronisation
-//
-//      On PC, we choose TG size to be of the maximal possible wave size supported by D3D12
+//      We choose TG size to be of the maximal possible wave size supported by D3D12
 //      and not smaller because we want to avoid "disabled" lanes at the start of TG.
 //      This might limit the occupancy on AMD hardware to 80% if wave size chosen by the driver
 //      is going to be 64. That is due to 16 threadgroup per CU limit which will translate
 //      to 32 waves (two 64-wide wave per TG) per CU instead of 40 waves per CU.
 //
-#if defined(_GAMING_XBOX_SCARLETT) || defined(__XBOX_SCARLETT)
-#   define kzstdgpu_TgSizeX_InitFseTable 64
-#elif defined(_GAMING_XBOX_XBOXONE) || defined(__XBOX_ONE)
-#   define kzstdgpu_TgSizeX_InitFseTable 64
-#else
-#   define kzstdgpu_TgSizeX_InitFseTable 128
-#endif
+#define kzstdgpu_TgSizeX_InitFseTable 128
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_PrefixSum_LiteralCount = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_PrefixSum_LiteralCount = 32;
-#endif
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_PrefixSequenceOffsets = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_PrefixSequenceOffsets = 32;
-#endif
 
-
-#if defined(_GAMING_XBOX_SCARLETT) || defined(__XBOX_SCARLETT)
-static const uint32_t kzstdgpu_TgSizeX_DecompressHuffmanWeights = 1;
-#else
 static const uint32_t kzstdgpu_TgSizeX_DecompressHuffmanWeights = 8;
-#endif
 
 static const uint32_t kzstdgpu_TgSizeX_DecodeHuffmanWeights = 32;
 
@@ -667,43 +623,21 @@ static const uint32_t kzstdgpu_TgSizeX_DecompressSequences = 128;
 
 // The fused kernel uses the full threadgroup for Huffman table construction.
 // Literal-stream grouping is controlled independently below.
-#if defined(_GAMING_XBOX_XBOXONE) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_DecompressLiterals = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_DecompressLiterals = 32;
-#endif
 
 // The fused kernel runs the full threadgroup for Huffman-table construction. The number of
 // literal streams each group then decodes ("streams per group") is passed to the shader as a
-// runtime root constant, so a single compiled kernel serves every GPU. AMD PC parts decode
-// fewer streams per group (more independently schedulable groups); every other target uses
-// the full threadgroup width. Consoles target the single known AMD architecture already
-// handled by the default width.
-#if defined(_GAMING_XBOX) || defined(_GAMING_XBOX_SCARLETT) || defined(_GAMING_XBOX_XBOXONE) \
-    || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_StreamsPerGroup_DecompressLiterals_AMD = kzstdgpu_TgSizeX_DecompressLiterals;
-#else
+// runtime root constant, so a single compiled kernel serves every GPU. AMD GPUs decode
+// fewer streams per group (more independently schedulable groups); every other GPU uses
+// the full threadgroup width.
 static const uint32_t kzstdgpu_StreamsPerGroup_DecompressLiterals_AMD = 16;
-#endif
 static const uint32_t kzstdgpu_StreamsPerGroup_DecompressLiterals     = kzstdgpu_TgSizeX_DecompressLiterals;
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_FinaliseSequenceOffsets = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_FinaliseSequenceOffsets = 256;
-#endif
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_MemsetMemcpy = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_MemsetMemcpy = 32;
-#endif
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-static const uint32_t kzstdgpu_TgSizeX_ComputeDestBlockOffset = 64;
-#else
 static const uint32_t kzstdgpu_TgSizeX_ComputeDestBlockOffset = 128;
-#endif
 
 static const uint32_t kzstdgpu_TgSizeX_WriteFrameResume = 64;
 

@@ -24,10 +24,6 @@
 #include "../zstdgpu_shaders.h"
 #include "../srt_headers/ZstdGpuSrt_PropagateFseIndex.h"
 
-#ifdef __XBOX_SCARLETT
-#define __XBOX_ENABLE_WAVE32 1
-#endif
-
 [RootSignature(ZSTDGPU_SRT_RS_PropagateFseIndex)]
 [numthreads(kzstdgpu_TgSizeX_PropagateFseIndex, 1, 1)]
 void main(uint2 groupId : SV_GroupId, uint threadId : SV_GroupThreadId)

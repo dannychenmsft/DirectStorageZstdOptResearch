@@ -18,10 +18,6 @@
 #include "../zstdgpu_shaders.h"
 #include "../srt_headers/ZstdGpuSrt_ParseFrames.h"
 
-#ifdef __XBOX_SCARLETT
-#define __XBOX_ENABLE_WAVE32 1
-#endif
-
 [RootSignature(ZSTDGPU_SRT_RS_ParseFrames)]
 [numthreads(kzstdgpu_TgSizeX_ParseCompressedBlocks, 1, 1)]
 void main(uint i : SV_DispatchThreadId)

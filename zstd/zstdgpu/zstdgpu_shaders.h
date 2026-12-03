@@ -49,12 +49,7 @@ static void zstdgpu_TypedStoreU16(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint16_t) in
 #ifdef __hlsl_dx_compiler
 static uint32_t zstdgpu_ConvertTo32BitGroupId(uint32_t2 groupId, uint32_t tgOffset)
 {
-#if defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-    // NOTE(pamartis): tgOffset is always zero and groupId.x contains 32-bit value
-    return groupId.x;
-#else
     return tgOffset + ((groupId.y << kzstdgpu_MaxCount_ThreadGroupsPerDimensionLog2) + groupId.x);
-#endif
 }
 #endif
 
@@ -63,10 +58,6 @@ static void zstdgpu_EmitDispatch(ZSTDGPU_RW_BUFFER(uint32_t) dispatchArgs, ZSTDG
     const uint32_t tgCount = ZSTDGPU_TG_COUNT(elemCount, elemsPerTGroup);
     const uint32_t baseIdx = slot * kzstdgpu_DispatchSlot_StrideInUInt32;
 
-#if defined(_GAMING_XBOX) || defined(__XBOX_SCARLETT) || defined(__XBOX_ONE)
-    const bool writeSingleArgumentRecordOnly = true;
-    const uint32_t tgCountMaxX = ~0u; // zstdgpu_ConvertTo32BitGroupId reads the whole group id from X
-#else
     // The executeIndirectWorkaround needs MaxCommandCount=1 and no indirect count buffer, so each dispatch is a
     // single record. A record with more than 65,535 thread groups, the D3D12 limit per dimension, launches rows of
     // 2^kzstdgpu_MaxCount_ThreadGroupsPerDimensionLog2 groups, which is the layout zstdgpu_ConvertTo32BitGroupId
@@ -74,7 +65,6 @@ static void zstdgpu_EmitDispatch(ZSTDGPU_RW_BUFFER(uint32_t) dispatchArgs, ZSTDG
     // without side effects for a group that has no work.
     const bool writeSingleArgumentRecordOnly = executeIndirectWorkaround;
     const uint32_t tgCountMaxX = 65535u; // D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION
-#endif
 
     if (writeSingleArgumentRecordOnly)
     {
@@ -2000,7 +1990,7 @@ static void zstdgpu_ShaderEntry_InitFseTable(ZSTDGPU_PARAM_INOUT(zstdgpu_InitFse
 #endif
 
 #ifndef ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL
-#define ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL 2  // doesn't work on XBOX for now
+#define ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL 2
 #define ZSTD_BITCNT_NSTATE_METHOD_EXPERIMENTAL_UNDEF 1
 #endif
 
@@ -2183,7 +2173,7 @@ static void zstdgpu_ShaderEntry_InitFseTable(ZSTDGPU_PARAM_INOUT(zstdgpu_InitFse
             // thing to do to help coalesce memory writes at a later point when LDS would be written to the buffer.
             //
             // This is to avoid temporary LDS memory use (up to 512 bytes or, rather, 512 dwords because HLSL doesn't have 8-bit types and we don't want to use atomics)
-            // So on Scarlett it increases the occupancy which helps the performance
+            // So it increases the occupancy which helps the performance
             // Write each spread symbol to the single medium its reader consumes, chosen at compile time so
             // exactly one store is emitted: DEFAULT multi-wave hands it to the transpose through LDS
             // (GS_SpreadSymbols); every other configuration -- single-wave, or the REFERENCE / EXPERIMENTAL
@@ -3776,9 +3766,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_I
     ZSTDGPU_PRELOAD_FSE_INTO_LDS(MLen)
     #undef ZSTDGPU_PRELOAD_FSE_INTO_LDS
 
-    #if !defined(__XBOX_SCARLETT)
     GroupMemoryBarrierWithGroupSync();
-    #endif
 #endif
 
     // The rest of the shader should be scalar. Ideally the compiler should emit mostly scalar instructions,

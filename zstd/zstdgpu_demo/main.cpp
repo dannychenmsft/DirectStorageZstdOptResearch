@@ -13,7 +13,6 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <time.h>
 
 #include <winsdkver.h>
 #define _WIN32_WINNT 0x0A00
@@ -28,19 +27,9 @@
 #define NOHELP
 #include <Windows.h>
 
-#if defined(_GAMING_XBOX_SCARLETT)
-#   include <d3d12_xs.h>
-#elif defined(_GAMING_XBOX_XBOXONE)
-#   include <d3d12_x.h>
-#else
-#   include <d3d12.h>
-#   include <dxgi1_6.h>
-#   include <dxgidebug.h>
-#endif
-
-#if defined(_GAMING_XBOX)
-#include <xmem.h>
-#endif
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <dxgidebug.h>
 
 #include "zstdgpu_assert.h"
 
@@ -1148,10 +1137,8 @@ extern "C" void zstdgpu_AssertReportCback(const char *expr, const char *file, in
  */
 struct DemoCtx
 {
-#ifndef _GAMING_XBOX
     int                         argc;
     wchar_t                   **argv;
-#endif
     int                         retv;
 
     void                       *zstdData;
@@ -1277,25 +1264,13 @@ static void demoCleanup(DemoCtx *ctx)
 
 static int demoRun(void *demoCtx);
 
-#ifndef _GAMING_XBOX
 int wmain(int argc, wchar_t **argv)
-#else
-int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPWSTR lpCmdLine, _In_ int nCmdShow)
-#endif
 {
-#ifdef _GAMING_XBOX
-    UNREFERENCED_PARAMETER(hInstance);
-    UNREFERENCED_PARAMETER(lpCmdLine);
-    UNREFERENCED_PARAMETER(nCmdShow);
-#endif
-
     tta_AssertSetReportCback(&zstdgpu_AssertReportCback);
 
     DemoCtx ctx = {};
-#ifndef _GAMING_XBOX
     ctx.argc = argc;
     ctx.argv = argv;
-#endif
 
     int asserted = 0;
     if (IsDebuggerPresent())
@@ -1428,10 +1403,8 @@ static const wchar_t *zstdgpu_Demo_FrameStatusName(uint32_t status)
 static int demoRun(void *demoCtx)
 {
     DemoCtx *ctx = (DemoCtx *)demoCtx;
-#ifndef _GAMING_XBOX
     int        argc = ctx->argc;
     wchar_t  **argv = ctx->argv;
-#endif
 
     void                  *&zstdData                       = ctx->zstdData;
     zstdgpu_FrameInfo     *&zstdFrameInfo                  = ctx->zstdFrameInfo;
@@ -1475,7 +1448,6 @@ static int demoRun(void *demoCtx)
     bool ssm = false;
 
     const wchar_t *zstFilePath = L"data\\group_0_cmp17_block8192.zst";
-    const wchar_t *csvFilePath = L"perf.csv";
     uint32_t gpuVenId = 0x1414; // means -- find any vendor id, but not 0x1414
     uint32_t gpuDevId = ~0u;    // means -- find any device id
     uint32_t repCount = 10;
@@ -1489,7 +1461,6 @@ static int demoRun(void *demoCtx)
     uint32_t outSlots           = 0; // 0 => zstdgpu_PartialDecodeBlockSlotCount; N => N block slots per partial-decode request
     uint32_t zstdOffs = 0;
 
-#ifndef _GAMING_XBOX
     {
         int argi = 0;
         {
@@ -1518,7 +1489,6 @@ static int demoRun(void *demoCtx)
                 {
                     nextCsv = false;
                     csvFilePathStorage = _wcsdup(argv[argi]);
-                    csvFilePath = csvFilePathStorage;
                 }
                 else if (nextGpuVenId || nextGpuDevId)
                 {
@@ -1787,7 +1757,6 @@ static int demoRun(void *demoCtx)
             }
         }
     }
-#endif
     uint32_t zstdDataSize = 0;
     uint32_t zstdCompressedFramesMemorySizeInBytes = 0;
     uint32_t zstdUnCompressedFramesMemorySizeInBytes = 0;
@@ -1980,11 +1949,6 @@ static int demoRun(void *demoCtx)
                workingLo, workingHi, workingFrames, numBatches, effBatchFrames);
 
     static const uint32_t kBackBufferCount = 2;
-#ifdef _GAMING_XBOX
-    static const uint32_t kFrameInterval = D3D12XBOX_FRAME_INTERVAL_60_HZ;
-#else
-    static const uint32_t kFrameInterval = 1;
-#endif
 
     device = zstdgpu_Demo_PlatformInit(gpuVenId, gpuDevId, d3dDbg, d3dGbv);
     if (NULL == device)
@@ -1995,11 +1959,7 @@ static int demoRun(void *demoCtx)
     }
     device->SetStablePowerState(TRUE);
 
-#ifdef _GAMING_XBOX
-    d3d12aid_CmdQueue_Create(&cmdQueue, device, kBackBufferCount, 1u, D3D12_COMMAND_LIST_TYPE_DIRECT);
-#else
     d3d12aid_CmdQueue_Create(&cmdQueue, device, kBackBufferCount, 1u, d3dGfx ? D3D12_COMMAND_LIST_TYPE_DIRECT : D3D12_COMMAND_LIST_TYPE_COMPUTE);
-#endif
 
     #define ZSTDGPU_TS_LIST()   \
         ZSTDGPU_TS(Readback0)   \
@@ -2430,10 +2390,6 @@ static int demoRun(void *demoCtx)
             // Main sample loop
             PIXBeginEvent(PIX_COLOR_DEFAULT, L"Sweep %u Batch %u", sweep, b);
 
-#ifdef _GAMING_XBOX
-            D3D12XBOX_FRAME_PIPELINE_TOKEN frameOriginToken = D3D12XBOX_FRAME_PIPELINE_TOKEN_NULL;
-            D3D12AID_CHECK(device->WaitFrameEventX(D3D12XBOX_FRAME_EVENT_ORIGIN, INFINITE, NULL, D3D12XBOX_WAIT_FRAME_EVENT_FLAG_NONE, &frameOriginToken));
-#endif
             // Prepare the command list to record this batch's decode dispatch.
             const uint32_t kBackBufferIndex = dispatchIdx % kBackBufferCount;
 
@@ -2803,53 +2759,8 @@ static int demoRun(void *demoCtx)
                         // --out-csv <path> was specified by the caller.
                         // Honor the exact path so automated callers can locate the CSV
                         // at the location they requested.
-                        _wfopen_s(&csvFile, csvFilePath, L"w");
+                        _wfopen_s(&csvFile, csvFilePathStorage, L"w");
                     }
-#ifdef _GAMING_XBOX
-                    else
-                    {
-                        // On Xbox there is no command-line to pass --out-csv, so keep
-                        // the demo's perf output by auto-naming the CSV.
-                        // Default csvFilePath is "perf.csv"; append the .zst stem and a
-                        // timestamp so repeated interactive runs don't clobber each other.
-
-                        // find the start of .zst file name (to further add into .csv name)
-                        const wchar_t *zstNameStart = wcsrchr(zstFilePath, L'\\');
-                        if (NULL == zstNameStart)
-                        {
-                            zstNameStart = zstFilePath;
-                        }
-                        else
-                        {
-                            zstNameStart += 1;
-                        }
-
-                        // find the start of .zst extension (to remove it from the name when adding into .csv name)
-                        const wchar_t *zstExtStart = wcsrchr(zstNameStart, L'.');
-
-                        // calculate the length of .zst name without extension
-                        size_t zstNameLen = NULL != zstExtStart ? (zstExtStart - zstNameStart) : wcslen(zstNameStart);
-
-                        const wchar_t *csvExtStart = wcsrchr(csvFilePath, L'.');
-                        size_t csvFilePathLenNoExt = NULL != csvExtStart ? (csvExtStart - csvFilePath) : wcslen(csvFilePath);
-                        csvExtStart = L".csv";
-
-                        time_t timeData = time(NULL);
-                        tm timeDataLocal;
-                        localtime_s(&timeDataLocal, &timeData);
-
-                        const int printBufSize = ZSTDGPU_WARN_DISABLE_MSVC(4996, _snwprintf(NULL, 0, L"%.*s_%.*s_%4d-%02d-%02d_%02d-%02d-%02d%s", (int)csvFilePathLenNoExt, csvFilePath, (int)zstNameLen, zstNameStart, 1900 + timeDataLocal.tm_year, 1 + timeDataLocal.tm_mon, timeDataLocal.tm_mday, timeDataLocal.tm_hour, timeDataLocal.tm_min, timeDataLocal.tm_sec, csvExtStart) + 1);
-                        wchar_t *printBuf = (wchar_t *)malloc(printBufSize * sizeof(wchar_t));
-
-                        if (NULL != printBuf)
-                        {
-                            ZSTDGPU_WARN_DISABLE_MSVC(4996, _snwprintf(printBuf, printBufSize, L"%.*s_%.*s_%4d-%02d-%02d_%02d-%02d-%02d%s", (int)csvFilePathLenNoExt, csvFilePath, (int)zstNameLen, zstNameStart, 1900 + timeDataLocal.tm_year, 1 + timeDataLocal.tm_mon, timeDataLocal.tm_mday, timeDataLocal.tm_hour, timeDataLocal.tm_min, timeDataLocal.tm_sec, csvExtStart));
-                            _wfopen_s(&csvFile, printBuf, L"w");
-                        }
-
-                        free(printBuf);
-                    }
-#endif
                 }
 
                 // Define the CSV helpers NULL-safe so they no-op when no CSV is
@@ -2996,21 +2907,6 @@ static int demoRun(void *demoCtx)
                 }
                 ++dispatchIdx;
             }
-
-            // Show the new frame.
-            PIXBeginEvent(PIX_COLOR_DEFAULT, L"PresentX");
-#ifdef _GAMING_XBOX
-            /** Present the backbuffer using the PresentX API. */
-            D3D12XBOX_PRESENT_PLANE_PARAMETERS planeParameters = {};
-            planeParameters.Token           = frameOriginToken;
-            planeParameters.ResourceCount   = 0;
-            planeParameters.ppResources     = NULL;
-
-            D3D12AID_CHECK(cmdQueue.queue->PresentX(1, &planeParameters, NULL));
-
-            /** uint64_t presentFence = */d3d12aid_CmdQueue_GpuSignal(&cmdQueue);
-#endif
-            PIXEndEvent();
 
             PIXEndEvent();
 

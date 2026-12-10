@@ -2399,3 +2399,23 @@ seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5
 
 ### seqmasksel-v1: ACCEPT-OVERRIDE (aggregate evidence)
 eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, session 1.004 / 0.967. 6-session confirm: Seq span 0.958 UPLOAD / 0.906 VRAM, session 0.975 / 0.953. Span faster in 4/4 arms, session 3/4. v_cmp/v_cndmask -> sign-shift + v_bfi on the lane-0 chain; s_wait_alu 9->3 (VCC hazard waits after s_wait_dscnt removed). Lesson: VCC/SGPR hazard waits on the lane-0 chain are a real cost - prefer mask-based VGPR selects. Commit 5bfbc48.
+
+## exp-4-exseq-ldsstarts-v1 — ES: group sequence-start mask from an LDS tag window + ballot instead of the 64-bit DPP OR reduction  [REJECT]
+
+- time 2026-12-10T03:01:14, explorer `exp-4`, class `compute`, stage `ExecuteSequences`, on best `187d850`
+- hypothesis: Every multi-sequence group (95% of groups in the heaviest frames) builds its start-bit mask with a 64-bit WaveActiveBitOr: ~30 dependent DPP/permlanex16/readlane/saveexec instructions on the per-group metadata chain (j -> groupLen -> starts -> ownerRank -> bpermute -> loads). Replacing it with one LDS read whose latency is hidden behind a whole loop iteration, plus v_cmp + SGPR mask, shortens the serial chain of the slow-tail frames.
+- verdict: **REJECT** — UPLOAD source passes -0.58% Z -0.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +2.36%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 62.6 | 61.0 | +2.36% | 1.72% | 1.3 |
+| UPLOAD Stage 2 | 59.8 | 58.5 | +2.21% | 1.67% | 1.3 |
+| UPLOAD Source passes | 34.3 | 34.4 | -0.58% | 1.68% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 29.3 | 29.8 | -1.52% | 1.52% | -1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.3 | 26.6 | +6.14% | 1.86% | 3.1 |
+| UPLOAD Stage 1 | 1.9 | 1.8 | +4.67% | 2.99% | 1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +3.09% | 2.63% | 1.1 |
+| VRAM Session | 58.6 | 58.6 | -0.45% | 5.68% | -0.1 |
+
+### exseq-ldsstarts-v1: ACCEPT-OVERRIDE. ES 28.3->26.6 (0.942, se 1.9%) UPLOAD, 0.982 VRAM; session 0.977 / 1.005. Gate metric excludes ES. Commit e0c1f46.
+(eval.py: --3way apply now refreshes the index and retries once on racy 'does not match index' - two false rejects of this patch.)

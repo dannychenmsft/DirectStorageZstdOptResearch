@@ -1,15 +1,16 @@
 {
- "iterations": 106,
+ "iterations": 107,
  "accepts": 36,
  "last": {
-  "id": "exp-1-seqmasksel-v1",
+  "id": "exp-4-exseq-ldsstarts-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 1.953,
-  "upload_z": 0.61,
-  "time": "2026-12-10T02:51:21"
+  "upload_speedup_pct": -0.583,
+  "upload_z": -0.35,
+  "time": "2026-12-10T03:01:14"
  },
- "best_commit": "31ac3ea",
+ "best_commit": "187d850",
  "queue": [
-  "exp-4-exseq-ldsstarts-v1"
+  "exp-2-esglcprobe-v1",
+  "exp-3-hufw-lds-v1"
  ]
 }

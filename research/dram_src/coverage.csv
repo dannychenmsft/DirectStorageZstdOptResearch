@@ -105,3 +105,4 @@ exp-3-seq-buildwave2-v1,latency,Decompress Sequences prologue (MultiStream_64_Ld
 exp-4-exseq-loadpre-v1,compute,ExecuteSequences,REJECT,-1.233
 exp-1-seqstagepre-v1,latency,Decompress Sequences _64_LdsOutCache_128 stage round (per 128-sequence phase),REJECT,-13.724
 exp-1-seqmasksel-v1,latency,Decompress Sequences (_64_LdsOutCache_128 LdsDecode lane-0 decode step),REJECT,1.953
+exp-4-exseq-ldsstarts-v1,compute,ExecuteSequences,REJECT,-0.583

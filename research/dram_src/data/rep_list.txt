@@ -1,0 +1,8 @@
+P:\Code\zg_dram\data_rep\BC1_part01.DDS.zst
+P:\Code\zg_dram\data_rep\BC1mip0_part03.DDS.zst
+P:\Code\zg_dram\data_rep\BC3mip0_part02.DDS.zst
+P:\Code\zg_dram\data_rep\BC4mip0_part01.DDS.zst
+P:\Code\zg_dram\data_rep\BC5_part01.DDS.zst
+P:\Code\zg_dram\data_rep\BC7mip0_part14.DDS.zst
+P:\Code\zg_dram\data_rep\BC7mip0_part15.DDS.zst
+P:\Code\zg_dram\data_rep\BC7mip0_part17.DDS.zst

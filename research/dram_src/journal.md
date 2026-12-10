@@ -1094,3 +1094,23 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 | UPLOAD Stage 1 :: Parse Frames | 1.6 | 2.7 | -40.42% | 3.13% | -21.7 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.07% | 0.42% | -0.2 |
 | VRAM Session | 643.3 | 632.7 | +1.58% | 1.80% | 0.9 |
+
+## Retarget: real-workload shape (2026-12-09)
+
+User: real workloads submit many more, smaller frames (<= 256 KB, 1-4 blocks). The timed corpus (lat_list) had
+7.8 blocks/frame (max 31) at 12 frames/batch, so Count Blocks chains (~13 hops) dominated and the session gap
+was already at parity. New corpus `data/rep_list.txt` = same 8 DDS files recompressed by `tools/mkrep.py`
+(256 KB frames, zstd 1.5.7 level 19): 3118 frames, 2.3 blocks/frame. Gap on current best (4 alternating
+sessions, UPLOAD/VRAM):
+
+| config | session | Stage0 | PCB | Sequences | Literals |
+|---|---|---|---|---|---|
+| rep b32 | 1.118 | 1.12 | 1.14 | 1.10 | 1.19 |
+| rep b128 | 1.057 (422.5 vs 399.6 ms) | 1.14 (0.8 ms) | 1.14 (2.1 ms) | 1.05 (265 ms) | 1.15 (41.1 vs 35.8 ms) |
+| rep b512 | 0.99 | 1.26 (0.3 ms) | 1.09 | 1.02 | 1.02 |
+| orig b128 | 0.99 | 1.35 | 1.19 | 0.96 | 1.12 |
+| orig b12 (old target) | 1.00 | 1.14 | 1.05 | 0.99 | 1.00 |
+
+Timed A/B now uses rep_list at --frame-batch-count 128 (assumed 32 MB staging-buffer-sized batch); the gate adds
+rep-upload-b128. Fewer blocks per batch => less parallelism => source latency is exposed again in Literals
+(+5.3 ms) and Sequences (+12.8 ms); Stage 0 is now < 1 ms.

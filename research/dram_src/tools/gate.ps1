@@ -5,6 +5,7 @@ param([Parameter(Mandatory)][string]$Exe, [int]$TimeoutSec = 120)
 $ErrorActionPreference = 'Stop'
 $data = Join-Path $PSScriptRoot '..\data'
 $cases = @(
+    @{ name = 'rep-upload-b128';  args = @('--zst', "@$data\rep_list.txt", '--frame-batch-count', '128', '--ext-mem', '--seq-cnt', '--src-upload') },
     @{ name = 'lat-upload-b12';   args = @('--zst', "@$data\lat_list.txt", '--frame-batch-count', '12', '--ext-mem', '--seq-cnt', '--src-upload') },
     @{ name = 'silesia-upload';   args = @('--zst', "@$data\gate_silesia.txt", '--ext-mem', '--seq-cnt', '--src-upload') },
     @{ name = 'silesia-upload-b3'; args = @('--zst', "@$data\gate_silesia.txt", '--frame-batch-count', '3', '--ext-mem', '--seq-cnt', '--src-upload') },

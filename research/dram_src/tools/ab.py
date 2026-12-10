@@ -11,7 +11,8 @@ Usage:
 import argparse, csv, json, os, statistics, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_LIST = os.path.join(HERE, '..', 'data', 'lat_list.txt')
+# Real-workload shape: frames <= 256 KB of 1-4 blocks (rep_list, built by mkrep.py from lat_list content), 128 frames/batch.
+DEFAULT_LIST = os.path.join(HERE, '..', 'data', 'rep_list.txt')
 SRC_FLAGS = {'vram': [], 'upload': ['--src-upload'], 'l0': ['--src-l0']}
 
 
@@ -64,7 +65,7 @@ def main():
     ap.add_argument('--arm', action='append', required=True, help='name=exe; first arm is the reference')
     ap.add_argument('--src', action='append', help='source pools to measure (default: upload)')
     ap.add_argument('--list', default=DEFAULT_LIST)
-    ap.add_argument('--batch', type=int, default=12)
+    ap.add_argument('--batch', type=int, default=128)
     ap.add_argument('--runs', type=int, default=3)
     ap.add_argument('--sessions', type=int, default=6)
     ap.add_argument('--json', help='write the full result here')

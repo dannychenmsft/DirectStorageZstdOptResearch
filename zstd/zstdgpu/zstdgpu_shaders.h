@@ -5925,6 +5925,15 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
             const uint32_t groupMax = zstdgpu_MinU32(laneCnt, 64u);
             const uint32_t laneBit = zstdgpu_MinU32(laneIdx, 63u);
             const uint32_t laneLE  = (2u << (laneBit & 31u)) - 1u;
+            // Bits of the low and high start-mask dwords at or below this lane's byte.
+            const uint32_t laneLELo = (laneBit < 32u) ? laneLE : ~0u;
+            const uint32_t laneLEHi = (laneBit < 32u) ? 0u : laneLE;
+            // Sequence (lane) i fits a group starting at 'gs' iff it is in the batch, ends by 'dstEnd' and
+            // end_i - gs <= min(groupMax, offs_i). That is precomputed once per batch as 'fitThr <= gs + groupMax' (biased
+            // by 'groupMax' to stay unsigned). Non-fitting lanes get 'fitThr = end + groupMax', which exceeds 'gs + groupMax'
+            // for every lane at or past k (each sequence has at least 3 bytes); lanes before k end by 'gs', so never exceed.
+            const bool fitOk = laneIdx < batchCnt && dstBase + end <= dstEnd;
+            const uint32_t fitThr = end + groupMax - (fitOk ? zstdgpu_MinU32(groupMax, offs) : 0u);
 
             uint32_t k = 0;
             uint32_t gs = 0; // batch-relative output start of sequence k
@@ -5942,9 +5951,7 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                 // Greedily fuse sequences k..j-1 into one wave-cooperative store: the group spans at most 'groupMax' bytes, and
                 // every match source precedes the group start (offs >= end relative to the group start), so all source bytes
                 // were stored by earlier groups and the group needs a single load round trip. 'j == k' once k >= batchCnt.
-                const uint32_t rel = end - gs;
-                const bool fits = laneIdx < batchCnt && rel <= groupMax && offs >= rel && dstBase + end <= dstEnd;
-                const uint32_t4 nf = WaveActiveBallot(laneIdx >= k && !fits);
+                const uint32_t4 nf = WaveActiveBallot(fitThr > gs + groupMax);
                 const uint32_t j = (0u != nf.x) ? zstdgpu_FindFirstBitLoU32(nf.x)
                                  : (0u != nf.y) ? 32u + zstdgpu_FindFirstBitLoU32(nf.y)
                                  : (0u != nf.z) ? 64u + zstdgpu_FindFirstBitLoU32(nf.z)
@@ -5961,20 +5968,16 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
 
                     // Bit mask of group sequence starts (relative to the group start); a byte's owning sequence is k - 1 plus
                     // the number of starts at or below it. The owner's values are read with all lanes active.
+                    // One 64-bit reduction (both dword halves share each DPP step) rather than the high dword in a branch.
                     uint32_t startsLo = 1u;
                     uint32_t startsHi = 0u;
                     ZSTDGPU_BRANCH if (j > k + 1u)
                     {
-                        const bool inGroup = laneIdx >= k && laneIdx < j;
-                        const uint32_t pos = start - gs;
-                        startsLo = WaveActiveBitOr((inGroup && pos < 32u) ? (1u << (pos & 31u)) : 0u);
-                        ZSTDGPU_BRANCH if (groupLen > 32u)
-                        {
-                            startsHi = WaveActiveBitOr((inGroup && pos >= 32u) ? (1u << (pos & 31u)) : 0u);
-                        }
+                        const uint64_t starts = WaveActiveBitOr((laneIdx >= k && laneIdx < j) ? ((uint64_t)1u << ((start - gs) & 63u)) : (uint64_t)0u);
+                        startsLo = (uint32_t)starts;
+                        startsHi = (uint32_t)(starts >> 32u);
                     }
-                    const uint32_t ownerRank = (laneBit < 32u) ? zstdgpu_CountBitsU32(startsLo & laneLE)
-                                                               : zstdgpu_CountBitsU32(startsLo) + zstdgpu_CountBitsU32(startsHi & laneLE);
+                    const uint32_t ownerRank = zstdgpu_CountBitsU32(startsLo & laneLELo) + zstdgpu_CountBitsU32(startsHi & laneLEHi);
                     const uint32_t owner = k - 1u + ownerRank;
                     ownLitStoreEnd = WaveReadLaneAt(litStoreEnd, owner);
                     ownLitDelta    = WaveReadLaneAt(litDelta, owner);

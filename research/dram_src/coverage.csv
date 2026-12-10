@@ -37,3 +37,4 @@ exp-4-seqarena-nextdw-v1,dep-chain,sequences-arena,ACCEPT,3.696
 exp-2-stage0-fsthdrwarm-v1,warm,stage0-count,ACCEPT,0.727
 exp-4-seqarena-lenalu-v1,dep-chain,sequences-arena,REJECT,-2.156
 exp-3-s0streamwarm-v2b,stream-warm,stage1-init/pcb,REJECT,-1.222
+exp-2-stage0-wfswalk3-v1,warm,stage0-count,REJECT,-2.326

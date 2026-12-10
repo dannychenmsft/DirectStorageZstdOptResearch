@@ -1,15 +1,15 @@
 {
- "iterations": 38,
+ "iterations": 39,
  "accepts": 10,
  "last": {
-  "id": "exp-3-s0streamwarm-v2b",
+  "id": "exp-2-stage0-wfswalk3-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.222,
-  "upload_z": -0.61,
-  "time": "2026-12-09T20:40:36"
+  "upload_speedup_pct": -2.326,
+  "upload_z": -3.82,
+  "time": "2026-12-09T20:47:05"
  },
- "best_commit": "0f38fbf",
+ "best_commit": "03e03a0",
  "queue": [
-  "exp-2-stage0-wfswalk3-v1"
+  "exp-4-seqarena-nextdw2-v1"
  ]
 }

@@ -1974,3 +1974,21 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 | UPLOAD Stage 1 | 1.9 | 1.7 | +9.70% | 3.78% | 2.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +7.70% | 3.34% | 2.1 |
 | VRAM Session | 70.7 | 74.2 | -4.67% | 2.52% | -1.9 |
+
+## exp-3-seq-scalar-v1 — exp-3-seq-scalar-v1  [REJECT]
+
+- time 2026-12-10T00:31:29, explorer `exp-3`, class `instr`, stage `Decompress Sequences (MultiStream_64_LdsOutCache_128, the timed LdsDecode arena kernel)`, on best `e90b592`
+- hypothesis: After seqscalarctl, only the loop CONTROL is scalar. The per-sequence data chain (window shift and extract, 3 state updates, rep-offset logic) is still about 76 VALU ops on one lane of a wave64. With the state wave-uniform, RGA (gfx1201) puts the decode on the SALU: native s_lshr_b64 and s_bfe, with ds_load followed by v_readfirstlane for the 6 LDS dwords. Common path per sequence, HEAD vs this change: VALU 76 -> 25, SALU 11 -> 93, readfirstlane 0 -> 8, DS 7 -> 8, wait/delay 27 -> 49, total 121 -> 183. The loop is entered with v_cmpx (exec = 1 lane), so the remaining VALU runs on a single lane. VGPRs 51 -> 36, SGPRs 77 -> 86 of 106, no spills, LDS unchanged at 16 KB. The expected win comes from two effects. (1) In the overlapped Literals+Sequences span, the VALU-heavy Literals waves share the SIMDs with the decode, and a SALU decode co-issues with their VALU instead of competing for VALU issue slots. (2) SALU dependent latency (1-2 cycles) is below VALU's. RISK: total instruction count rises (+50%), and the driver emits s_wait_alu depctr_sa_sdst(0) between most dependent SALU pairs. If SALU issue or dependency stalls exceed the VALU chain, this is slower; that outcome would also be informative (do not scalarize serial chains on RDNA4). It should affect UPLOAD and VRAM alike. Validation: shadercheck 40/40; C++ /Zs passes in 4 configs (default, FseArena=0, WarmSrc=0, knob-on _64_128); ldstest OK (7.8M seqs incl. 3.7M corrupt, 0 asserts). I checked lane semantics by hand: the flush, stageRound, refill warm and loop exit read lane 0 or the wave-any of identical values.
+- verdict: **REJECT** — UPLOAD source passes -37.48% Z -15.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -26.59%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 72.8 | 98.7 | -26.59% | 3.73% | -9.7 |
+| UPLOAD Stage 2 | 70.2 | 96.0 | -27.22% | 3.61% | -10.4 |
+| UPLOAD Source passes | 43.7 | 69.6 | -37.48% | 3.97% | -15.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 36.3 | 59.1 | -38.97% | 5.98% | -10.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.1 | 29.1 | -0.60% | 3.31% | -0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.5 | 5.5 | -89.18% | 713.80% | -1.2 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -4.36% | 6.19% | -0.7 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -3.09% | 5.20% | -0.6 |
+| VRAM Session | 68.0 | 97.0 | -29.93% | 1.21% | -35.3 |

@@ -1,13 +1,15 @@
 {
- "iterations": 84,
+ "iterations": 85,
  "accepts": 32,
  "last": {
-  "id": "exp-4-exseq-fwdpipe-v1",
+  "id": "exp-3-seq-scalar-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 3.893,
-  "upload_z": 1.41,
-  "time": "2026-12-10T00:28:26"
+  "upload_speedup_pct": -37.479,
+  "upload_z": -15.11,
+  "time": "2026-12-10T00:31:29"
  },
- "best_commit": "0ee870e",
- "queue": []
+ "best_commit": "e90b592",
+ "queue": [
+  "exp-1-seqpendnobranch-v1"
+ ]
 }

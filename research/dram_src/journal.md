@@ -1312,3 +1312,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.5 | -6.84% | 0.35% | -21.0 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -0.68% | 2.42% | -0.3 |
 | VRAM Session | 199.5 | 199.4 | +0.02% | 0.62% | 0.0 |
+
+## exp-3-litprefetch-v1 — Literals Huffman stream: 2-deep refill, next U64 load issued at the top of each 4-literal iteration (predicated)  [REJECT]
+
+- time 2026-12-09T22:09:47, explorer `exp-3`, class `dep-chain`, stage `decompress-literals`, on best `8194e7f`
+- hypothesis: In zstdgpu_DecompressHuffmanCompressedLiterals the per-stream refill load (buffer_load_b64) is issued conditionally after the 4th decode and, because the flattened GetFromFetched select reads data1 for every literal, it is waited (s_wait_loadcnt 0) at the very next loop top, i.e. it overlaps only ~1 decode. With the rolling litwarmwave the refill lines are mostly L2/MALL hits on UPLOAD and VRAM alike, so the remaining per-refill cost is L2-hit latency exposed once per 8 bytes per lane. Loading the NEXT U64 (data2) at the top of the iteration and only moving it into data1 in ConditionalFetch moves the wait after decodes 1-3 + the 4th GetFromFetched (~3 decodes hidden instead of ~1).
+- verdict: **REJECT** — UPLOAD source passes +0.06% Z 0.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.05%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 201.8 | 201.9 | -0.05% | 0.61% | -0.1 |
+| UPLOAD Stage 2 | 198.8 | 198.9 | -0.07% | 0.62% | -0.1 |
+| UPLOAD Source passes | 146.9 | 146.8 | +0.06% | 0.77% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 123.8 | 123.3 | +0.36% | 0.85% | 0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.9 | 55.1 | -0.38% | 0.42% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.2 | 16.7 | -2.79% | 0.30% | -9.4 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.55% | 0.36% | 1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.77% | 0.35% | 2.2 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -2.97% | 5.85% | -0.5 |
+| VRAM Session | 198.2 | 201.0 | -1.40% | 0.75% | -1.9 |

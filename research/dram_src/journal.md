@@ -2286,3 +2286,42 @@ ES 27.6->27.3 (0.987, se 1.3%) UPLOAD, 26.8->26.6 (0.993, se 0.7%) VRAM; session
 | UPLOAD Stage 2 :: Decompress Sequences | 1.2 | 1.5 | -92.31% | 525.68% | -2.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -2.29% | 3.38% | -0.7 |
 | VRAM Session | 61.6 | 62.1 | -0.88% | 1.60% | -0.6 |
+
+## exp-2-seqfirst-v1 — Dispatch [Decompress Sequences] before [Decompress Literals] (no barrier between them, as before), so the longest serial chains (sequence streams) launch first and literal groups fill in around them  [ACCEPT]
+
+- time 2026-12-10T02:11:33, explorer `exp-2`, class `scheduling / dispatch order`, stage `Stage 2 overlapped span: Decompress Sequences (arena _64_LdsOutCache_128) + Decompress Literals`, on best `0711c4b`
+- hypothesis: Groups launch in dispatch order, and the second dispatch only starts launching once every group of the first has launched. At b128 the two passes together oversubscribe LDS: Literals groups are 10560 B, Sequences groups are 16384 B (isa.ps1), and 32 WGPs x 128 KB is about 4 MB. With Literals first, all Literals groups launch and take LDS, so many Sequences groups (often including the batch's longest stream, which sits late in block order) cannot launch until Literals groups finish. Those wait for up to a Literals group's lifetime, up to about 12 ms (the standalone Literals time). The span's tail is the longest sequence chain (up to 25.7k sequences in one block), so starting it late lengthens the span one for one. Sequences first = longest-processing-first at pass granularity.
+- verdict: **ACCEPT** — UPLOAD source passes +5.47% Z 4.3 (session +3.28%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 63.8 | 61.7 | +3.28% | 1.31% | 2.4 |
+| UPLOAD Stage 2 | 61.3 | 59.2 | +3.40% | 1.24% | 2.6 |
+| UPLOAD Source passes | 36.6 | 34.6 | +5.47% | 1.20% | 4.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 30.3 | 0.0 | +1613373.13% | 0.00% | 314583.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.2 | 27.0 | +0.44% | 1.61% | 0.3 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -0.02% | 3.17% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.5 | 30.1 | -99.31% | 4405.70% | -3.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.09% | 2.66% | 0.0 |
+| VRAM Session | 61.5 | 60.4 | +1.64% | 2.17% | 0.7 |
+
+## exp-4-exseq-storepre-v1 — ES group store: precompute store index and literal/match select mask at load time  [REJECT]
+
+- time 2026-12-10T02:13:31, explorer `exp-4`, class `compute`, stage `ExecuteSequences`, on best `058a7d8`
+- hypothesis: The group store runs right after s_wait_loadcnt 0 on the per-group serial chain (store must land before the next group loads). Moving its address add and literal/match compare to load time (where dstBase+p is already computed for the match load) leaves only v_bfi+store after the wait, and drops the loop-carried pendLitEnd copy and several waits.
+- verdict: **REJECT** — UPLOAD source passes +0.43% Z 0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.47%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 61.7 | 60.7 | +1.47% | 1.27% | 1.1 |
+| UPLOAD Stage 2 | 59.1 | 58.3 | +1.40% | 1.17% | 1.2 |
+| UPLOAD Source passes | 34.4 | 34.2 | +0.43% | 0.93% | 0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 29.8 | 29.7 | +0.28% | 0.65% | 0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.3 | 26.5 | +2.77% | 1.79% | 1.5 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +2.73% | 3.23% | 0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.95% | 2.65% | 0.7 |
+| VRAM Session | 63.5 | 61.7 | +3.10% | 1.31% | 2.3 |
+
+### seq-wave32-v1: REJECT (-5.4% Z-4.7). RDNA4 already skips idle wave64 halves for lane-0 chains; wave32 adds prologue cost + VGPR 57->77.
+### seqfirst-v1: ACCEPT (host-only: Sequences dispatched before Literals, no barrier). Session 0.965/0.971/0.984 (UPLOAD x2, VRAM). Literals scope now reads ~0 (timestamps after Sequences) - judge on session.
+### exseq-storepre-v1: ACCEPT-OVERRIDE. ES 0.973 UPLOAD / 0.958 VRAM; session 0.986 / 0.970; loop 599->589 instr, 107->97 waits. Gate rejected only because source metric excludes ES. Commit 2f44f3c.

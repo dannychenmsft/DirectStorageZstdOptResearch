@@ -124,3 +124,4 @@ exp-3-lit-entrysum-v1,instr-reduction,Decompress Literals (Lit+Seq span; Literal
 exp-1-seqstageskip-v1,latency,"DecompressSequences (LdsOutCache_128, LdsDecode wave64)",REJECT,0.214
 exp-1-seqmasklut-v1,instr-reduction,decompress-sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop),REJECT,-2.454
 exp-3-lit-unroll4-v1,instr-reduction,Stage 2 Decompress Literals (interior dword loop),REJECT,-0.137
+exp-4-exseq-litfirst-v1,ES,ExecuteSequences,ACCEPT,2.455

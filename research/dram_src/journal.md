@@ -2742,3 +2742,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.84% | 3.45% | -1.2 |
 | VRAM Session | 55.1 | 53.7 | +2.53% | 1.50% | 1.6 |
 - **lit-unroll4-v1 ACCEPT-OVERRIDE (code 290b5d0).** The Literals interior loop is unrolled 4 dwords (16 decodes) per iteration with a 0-3 dword tail; the exec test and warm-cursor ds_min run once per 16 decodes. 63 -> 58.5 instructions per dword, waits 8 -> 6.5, VGPRs 38 -> 40. Span 0.997 UPLOAD / 0.967 VRAM; session 1.008 (the unchanged ES drifted +1.6%) / 0.975. Kept as a not-slower instruction cut. New best.
+
+## exp-4-exseq-litfirst-v1 — ExecuteSequences: per-batch literal pre-pass, then match-only groups  [ACCEPT]
+
+- time 2026-12-10T05:20:16, explorer `exp-4`, class `ES`, stage `ExecuteSequences`, on best `62c708b`
+- hypothesis: Each batch stores all of its literals first, in one wave-wide pass (512 B per window on wave64), so groups copy only match bytes. Literal runs no longer cut groups, and match sources may lie in the batch's own literals. Emulated on the 75 critical frames: 4322 to 3274 groups per frame (-24%) and 415 to 297 fallbacks; each group and fallback is one dependent load round trip. The literal load also leaves the per-group chain: a batch's first window is loaded one batch ahead.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: ExecuteSequences (us) +15.79% Z 8.7; source passes +2.46% Z 1.2, session +7.90%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 56.7 | 52.4 | +7.90% | 1.77% | 4.1 |
+| UPLOAD Stage 2 | 54.0 | 50.0 | +7.87% | 1.73% | 4.2 |
+| UPLOAD Source passes | 31.9 | 31.1 | +2.46% | 1.98% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.1 | 26.6 | +1.49% | 1.88% | 0.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 24.8 | 21.4 | +15.79% | 1.57% | 8.7 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +7.55% | 3.30% | 2.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +6.15% | 2.66% | 2.2 |
+| VRAM Session | 53.0 | 52.4 | +1.21% | 1.01% | 1.2 |
+- **exseq-litfirst-v1 ACCEPT (code 2a3d389).** Each ES batch stores all its literals first (output position from an LDS histogram + prefix scan), then groups copy match bytes only. That cuts groups 4322 -> 3274 and fallbacks 415 -> 297 on the critical frames. VGPRs 38 -> 41, LDS 4352 -> 6400 B. ES 0.864 UPLOAD (Z 8.7) / 0.928 VRAM; session 0.927 / 0.988. New best. Lesson: cutting ES load round trips per group (fewer, longer groups) pays; ES is round-trip bound, not ALU bound.

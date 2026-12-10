@@ -1,15 +1,13 @@
 {
- "iterations": 125,
- "accepts": 37,
+ "iterations": 126,
+ "accepts": 38,
  "last": {
-  "id": "exp-3-lit-unroll4-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -0.137,
-  "upload_z": -0.07,
-  "time": "2026-12-10T05:18:06"
+  "id": "exp-4-exseq-litfirst-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 2.455,
+  "upload_z": 1.21,
+  "time": "2026-12-10T05:20:16"
  },
- "best_commit": "9ed26ac",
- "queue": [
-  "exp-4-exseq-litfirst-v1"
- ]
+ "best_commit": "2a3d389",
+ "queue": []
 }

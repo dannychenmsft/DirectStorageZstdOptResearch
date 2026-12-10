@@ -1,13 +1,15 @@
 {
- "iterations": 62,
+ "iterations": 63,
  "accepts": 18,
  "last": {
-  "id": "exp-2-arena8-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 16.479,
-  "upload_z": 21.17,
-  "time": "2026-12-09T22:56:35"
+  "id": "exp-4-exseq-group-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -1.436,
+  "upload_z": -1.48,
+  "time": "2026-12-09T23:06:23"
  },
- "best_commit": "b87ccde",
- "queue": []
+ "best_commit": "0b6cfa2",
+ "queue": [
+  "exp-3-seqwindow-v1"
+ ]
 }

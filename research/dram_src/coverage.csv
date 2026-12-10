@@ -61,3 +61,4 @@ exp-2-lit-rankexpand-v1,instr-reduction,decompress-literals,REJECT,-0.519
 exp-4-exseq-match8-v1,latency,execute-sequences,REJECT,-2.256
 exp-1-seqflushpair-v1,instr,"sequences-arena (DecompressSequences_MultiStream_4_LdsOutCache_32, output flush)",REJECT,1.032
 exp-2-arena8-v1,dispatch-shape,decompress-sequences,ACCEPT,16.479
+exp-4-exseq-group-v1,alu,execute-sequences,REJECT,-1.436

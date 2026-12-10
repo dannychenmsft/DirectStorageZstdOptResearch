@@ -1551,3 +1551,21 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 - lat_list b12 (large frames): 641.6 -> 612.2 ms (+4.78%, Z 7.5); Sequences 205.7 -> 172.4
 No regression in any config; VRAM improves similarly. Root cause: at b128 the _4_32 arena kernel ran only ~10 groups on 64 CUs (occupancy/longest-stream bound).
 
+
+## exp-4-exseq-group-v1 — ExecuteSequences: greedy wave-parallel sequence groups (one store round trip per <=64 B group) replace the 2-sequence pair loop  [REJECT]
+
+- time 2026-12-09T23:06:23, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `0b6cfa2`
+- hypothesis: ExecuteSequences wall time is set by the slowest frame (wave) in each 128-frame batch, not the mean. On rep b128, the per-batch max frames have 15K-50K sequences of about 5 B each: about 98% tier-1 pairs, with almost no long matches (which is why match8 was null). The sum over batches of per-batch-max modeled round trips is 334.5K, so 55 ms / 334.5K is about 164 ns (~470 clk) per round trip: one dependent load->store round trip plus about 80 scalar instructions per PAIR. Fusing more sequences per round trip cuts the critical chain.
+- verdict: **REJECT** — pass-level win (Stage 2 :: ExecuteSequences (us) +22.10% Z 36.1) but: source passes -1.44% not positive
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 181.1 | 172.9 | +4.74% | 0.79% | 5.7 |
+| UPLOAD Stage 2 | 178.1 | 169.9 | +4.83% | 0.80% | 5.8 |
+| UPLOAD Source passes | 125.7 | 127.6 | -1.44% | 0.98% | -1.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 105.7 | 107.6 | -1.74% | 1.01% | -1.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.4 | 45.4 | +22.10% | 0.50% | 36.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.4 | 13.4 | +0.06% | 0.59% | 0.1 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.04% | 0.62% | 0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.10% | 0.89% | 0.1 |
+| VRAM Session | 177.4 | 167.7 | +5.83% | 0.62% | 9.0 |

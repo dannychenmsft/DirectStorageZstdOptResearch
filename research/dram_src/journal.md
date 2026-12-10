@@ -1544,3 +1544,10 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.91% | 1.39% | 0.6 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.0 | +13.17% | 3.00% | 3.9 |
 | VRAM Session | 200.3 | 179.4 | +11.64% | 0.31% | 33.9 |
+
+### arena8 cross-config check (prev=litwindow vs new=arena8, 4 sessions x 3 runs, UPLOAD session)
+- rep b512: 78.5 -> 69.7 ms (+12.70%, Z 21.1); Sequences 48.0 -> 39.2
+- rep b32: 576.7 -> 514.1 ms (+12.05%, Z 6.3); Sequences 355.7 -> 291.2
+- lat_list b12 (large frames): 641.6 -> 612.2 ms (+4.78%, Z 7.5); Sequences 205.7 -> 172.4
+No regression in any config; VRAM improves similarly. Root cause: at b128 the _4_32 arena kernel ran only ~10 groups on 64 CUs (occupancy/longest-stream bound).
+

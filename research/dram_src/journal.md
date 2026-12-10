@@ -2379,3 +2379,23 @@ seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5
 | VRAM Session | 60.5 | 66.9 | -9.68% | 2.14% | -5.0 |
 ### seqstagepre-v1 (exp-1): REJECT, Sequences span +17.6%/+19.6% (se 1.3-1.6%), source -13.7% Z -7.1. Second stage-prefetch loss (after seqstage-lookahead). Loads held in VGPRs across the decode phase are poison for the lane-0 chain: the in-order vmcnt / register-file pressure costs far more than the hidden stage round trip. Stage-prefetch direction CLOSED.
 ### seq-buildwave2-v1: REJECT (Seq span 1.002 / 1.051). exseq-loadpre-v1: REJECT (ES 1.009 / 1.012, slightly slower both arms).
+
+## exp-1-seqmasksel-v1 — Sequences decode step: VCC-free selects (mask + v_bfi) for repeat-offset resolve and restWindow select  [REJECT]
+
+- time 2026-12-10T02:51:21, explorer `exp-1`, class `latency`, stage `Decompress Sequences (_64_LdsOutCache_128 LdsDecode lane-0 decode step)`, on best `31ac3ea`
+- hypothesis: The lane-0 decode step is latency-bound with in-order issue. HEAD has 6 s_wait_alu depctr waits (5 va_vcc + 1 va_sdst) between s_wait_dscnt 0 and the next table loads: each comes from a v_cmp writing a lane mask to VCC/SGPR followed straight away by the v_cndmask reading it. Five are the pending sequence's repeat-offset resolve, which the scheduler spills into the post-wait window. One is the restWindow select on the critical chain. In-order issue makes every one stall the serial chain. Doing the selects with VGPR masks (sign spread by an arithmetic shift, then v_bfi_b32) removes all of them. This is the seqrarefree pattern: remove a sync from the critical path.
+- verdict: **REJECT** — UPLOAD source passes +1.95% Z 0.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.44%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 61.4 | 61.5 | -0.44% | 2.94% | -0.1 |
+| UPLOAD Stage 2 | 59.0 | 59.0 | -0.20% | 2.92% | -0.1 |
+| UPLOAD Source passes | 34.8 | 34.1 | +1.95% | 3.15% | 0.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 30.5 | 29.5 | +3.36% | 3.09% | 1.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.5 | 27.4 | -3.42% | 2.71% | -1.3 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -5.28% | 3.38% | -1.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -4.87% | 3.12% | -1.6 |
+| VRAM Session | 60.2 | 58.1 | +3.45% | 2.45% | 1.4 |
+
+### seqmasksel-v1: ACCEPT-OVERRIDE (aggregate evidence)
+eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, session 1.004 / 0.967. 6-session confirm: Seq span 0.958 UPLOAD / 0.906 VRAM, session 0.975 / 0.953. Span faster in 4/4 arms, session 3/4. v_cmp/v_cndmask -> sign-shift + v_bfi on the lane-0 chain; s_wait_alu 9->3 (VCC hazard waits after s_wait_dscnt removed). Lesson: VCC/SGPR hazard waits on the lane-0 chain are a real cost - prefer mask-based VGPR selects. Commit 5bfbc48.

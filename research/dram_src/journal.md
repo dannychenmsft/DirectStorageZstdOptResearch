@@ -2326,3 +2326,20 @@ ES 27.6->27.3 (0.987, se 1.3%) UPLOAD, 26.8->26.6 (0.993, se 0.7%) VRAM; session
 ### seqfirst-v1: ACCEPT (host-only: Sequences dispatched before Literals, no barrier). Session 0.965/0.971/0.984 (UPLOAD x2, VRAM). Literals scope now reads ~0 (timestamps after Sequences) - judge on session.
 ### exseq-storepre-v1: ACCEPT-OVERRIDE. ES 0.973 UPLOAD / 0.958 VRAM; session 0.986 / 0.970; loop 599->589 instr, 107->97 waits. Gate rejected only because source metric excludes ES. Commit 2f44f3c.
 seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5%, Z 4.2), VRAM 0.918 (Z 1.0); b32 UPLOAD 1.038 (se 4.7%, noise), VRAM 0.986. Big-batch win confirms LDS-oversubscription launch-order mechanism.
+
+## exp-3-seq-buildwave2-v1 — Sequences arena prologue: both waves of the group build FSE tables (building-wave scratch moved into the still-unused decode-table LDS)  [REJECT]
+
+- time 2026-12-10T02:23:49, explorer `exp-3`, class `latency`, stage `Decompress Sequences prologue (MultiStream_64_LdsOutCache_128 FSE table build)`, on best `8de5271`
+- hypothesis: In the session kernel _64_LdsOutCache_128 only ONE wave builds the group's FSE tables. The build scratch (640 dwords per wave) lives in the store caches, which hold 768 dwords minus 12 build items and the 32-dword slot pad, so buildWaveCnt = 1. Wave 0 therefore builds all 6 tables (LL/OF/ML of both streams, up to 2 x 1280 entries) serially, while wave 1 only issues its warm burst and waits at the AllMemoryBarrierWithGroupSync. That build is on the critical path of every stream, the longest included, before its first decoded sequence. In ISA terms, per 512-entry table the phase-2 loop runs 16 x 140 instructions with 3 dependent DS waits, and phase 1 runs 8 x (64 instructions + a 6-deep LDS binary search). That is about 9k instructions and about 260 dependent LDS round trips per stream's three tables, roughly 15 us per stream at full table sizes. Splitting the build across both waves halves that serial path.
+- verdict: **REJECT** — UPLOAD source passes +0.59% Z 0.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.00%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 62.7 | 62.0 | +1.00% | 1.81% | 0.6 |
+| UPLOAD Stage 2 | 60.0 | 59.5 | +0.86% | 1.72% | 0.5 |
+| UPLOAD Source passes | 35.0 | 34.8 | +0.59% | 1.54% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 30.2 | 30.2 | -0.18% | 1.34% | -0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.7 | 27.2 | +1.49% | 2.29% | 0.6 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | +3.45% | 3.48% | 1.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +2.57% | 2.80% | 0.9 |
+| VRAM Session | 59.8 | 65.0 | -8.06% | 2.76% | -3.2 |

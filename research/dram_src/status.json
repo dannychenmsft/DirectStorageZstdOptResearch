@@ -1,13 +1,15 @@
 {
- "iterations": 68,
- "accepts": 22,
+ "iterations": 69,
+ "accepts": 23,
  "last": {
-  "id": "exp-2-arena16-v1",
+  "id": "exp-1-seqcachexor-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 10.376,
-  "upload_z": 13.33,
-  "time": "2026-12-09T23:18:45"
+  "upload_speedup_pct": 3.856,
+  "upload_z": 6.95,
+  "time": "2026-12-09T23:26:17"
  },
- "best_commit": "1fa104b",
- "queue": []
+ "best_commit": "17c0dde",
+ "queue": [
+  "exp-3-seqelem-v1"
+ ]
 }

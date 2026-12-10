@@ -1667,3 +1667,21 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 - rep b512 (6 sess): UPLOAD 53.7->48.0 (0.894), VRAM 49.6->48.4 (0.972, se 0.05); Sequences -15.7%/-7%.
 - lat_list b12 (6 sess): UPLOAD 521.6->506.5 (0.971), VRAM 507.1->496.1 (0.978); Sequences -9.6%/-8.7%; ExecuteSequences unchanged.
 - A first 4-session run showed lat_list ExecuteSequences +4-10% and b512 UPLOAD +2% with se 0.025-0.06 (noisy, ES not touched by the change); the 6-session rerun at 8-9% load did not reproduce it. Win in all configs.
+
+## exp-1-seqcachexor-v1 — LdsOutCache arena kernel: XOR LDS-cache swizzle + phase-local (scalar) decode counter  [ACCEPT]
+
+- time 2026-12-09T23:26:17, explorer `exp-1`, class `instr-reduction`, stage `decompress-sequences`, on best `8b50bfc`
+- hypothesis: Occupancy is NOT the limiter for the timed arena kernel, so trimming LDS cannot help. MS_16_LdsOutCache_64 uses 6144 B LDS (limit 21 groups/WGP), 43 VGPRs, TG 128 = 2 wave64. b128 runs ~37 groups on 32 WGPs (~1.2/WGP); b512 ~4.7/WGP (~2.3 waves/SIMD). Both are far below the LDS and VGPR limits. The old MS_8 kernel at 12288 B (10 groups/WGP) also never bound (19 groups at b128). The kernel is per-wave instruction/latency bound, so cut VALU in the per-sequence LDS-cache write path, outside the bit reader.
+- verdict: **ACCEPT** — UPLOAD source passes +3.86% Z 7.0 (session +2.32%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 123.6 | 120.8 | +2.32% | 0.56% | 4.0 |
+| UPLOAD Stage 2 | 120.9 | 117.9 | +2.59% | 0.49% | 5.2 |
+| UPLOAD Source passes | 89.6 | 86.2 | +3.86% | 0.53% | 7.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 71.5 | 67.5 | +5.95% | 0.33% | 16.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 34.0 | 34.5 | -1.52% | 0.69% | -2.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.2 | 13.4 | -1.38% | 0.67% | -2.1 |
+| UPLOAD Stage 1 | 1.8 | 2.0 | -8.80% | 4.28% | -2.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.4 | -7.74% | 3.66% | -2.3 |
+| VRAM Session | 122.4 | 119.2 | +2.63% | 1.65% | 1.5 |

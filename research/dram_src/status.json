@@ -1,13 +1,15 @@
 {
- "iterations": 24,
+ "iterations": 25,
  "accepts": 7,
  "last": {
-  "id": "exp-3-parse-fidxalu-v1",
+  "id": "exp-1-s0scopes-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.31,
-  "upload_z": -0.38,
-  "time": "2026-12-09T19:54:59"
+  "upload_speedup_pct": -2.399,
+  "upload_z": -1.42,
+  "time": "2026-12-09T19:57:39"
  },
- "best_commit": "0e81176",
- "queue": []
+ "best_commit": "e7b2222",
+ "queue": [
+  "exp-4-hufw-dualfetch-v1"
+ ]
 }

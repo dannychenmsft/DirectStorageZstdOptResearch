@@ -712,3 +712,37 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.40% | 0.57% | 0.7 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.26% | 0.45% | 0.6 |
 | VRAM Session | 699.3 | 692.6 | +0.97% | 0.50% | 1.9 |
+
+## exp-1-s0scopes-v1 — Stage 0: timestamp scopes that tile the whole stage (memsets, resume copy, every barrier group, final barrier + readback) so it has no untimed share  [REJECT]
+
+- time 2026-12-09T19:57:39, explorer `exp-1`, class `instrumentation`, stage `stage0`, on best `e7b2222`
+- hypothesis: Of UPLOAD Stage 0 (about 10.6 ms), about 7 ms is untimed. Between Stage0_Start and Stage0_End the only unscoped GPU commands are: 6 Memset dispatches; the conditional resume-record copy and its 2 barriers; 4 barrier groups (before Count Blocks, before Plan Last Frame, before Prefix Sums, ExecuteIndirect-workaround/FrameStatus before UDA); and the final barrier plus optional Counters readback. Scoping each one makes the Stage 0 scopes back-to-back, so Stage 0 = sum of scopes up to the Bind/root-constant commands. The residual is then a direct check, and the split between barrier scopes and dispatch scopes shows how much is barrier/idle versus the dispatch itself. D3D12 timestamps are end-of-pipe on this driver: PLF moved from 3.7 to 0.3 ms with its kernel. So a dispatch scope covers [previous work done, this work done], including the launch idle. A barrier scope covers its drain and cache flush, unless the driver defers barriers to the next dispatch, in which case that dispatch scope absorbs it; the readout tells which.
+- verdict: **REJECT** — UPLOAD source passes -2.40% Z -1.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.81%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 704.3 | 716.4 | -1.81% | 1.90% | -1.0 |
+| UPLOAD Stage 2 | 669.0 | 678.3 | -1.51% | 1.94% | -0.8 |
+| UPLOAD Source passes | 360.4 | 368.9 | -2.40% | 1.73% | -1.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 343.9 | 347.5 | -1.19% | 2.08% | -0.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 232.0 | 234.8 | -1.36% | 2.01% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.6 | 58.3 | -2.88% | 1.82% | -1.6 |
+| UPLOAD Stage 1 | 19.8 | 20.0 | -1.18% | 1.21% | -1.0 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 16.1 | 16.4 | -2.09% | 1.73% | -1.2 |
+| UPLOAD Stage 0 | 10.8 | 13.3 | -18.89% | 1.11% | -21.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.5 | 9.7 | -1.62% | 1.36% | -1.2 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.8 | -2.51% | 1.72% | -1.5 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.8 | -7.50% | 1.39% | -5.8 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -2.77% | 1.36% | -2.1 |
+| UPLOAD Stage 0 :: Parse Frames | 1.1 | 6.3 | -84.38% | 76.01% | -7.1 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.66% | 0.46% | 1.4 |
+| VRAM Session | 703.2 | 695.2 | +0.71% | 4.00% | 0.2 |
+
+### Evaluator note (Stage 0 attribution from exp-1-s0scopes-v1, rejected: +2.5 ms of timestamp serialization)
+- Candidate per-session means (UPLOAD / VRAM, ms):
+  - Count Blocks: 6.26 / 3.67.
+  - Init Resources, Memsets, Resume Record In, Plan Last Frame and Prefix Sums: each < 0.4.
+  - Barriers: ~0.1 total.
+  - UpdateDispatchArgs: 1.84 / 1.67.
+- **The whole Stage 0 gap is the Count Blocks serial header walk.** In the unscoped best, its time leaks past its scope end, which is why it read only 1.1 / 0.7 ms.
+- exp-3 Stage 2 minor-pass survey: every source-reading minor pass is within 0.3 ms between sources except Huffman Weights (+0.4..1.2). Write Frame Resume State is +0.16 but does not read the source.

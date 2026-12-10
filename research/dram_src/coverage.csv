@@ -23,3 +23,4 @@ exp-4-pf-hdrpipe-v1,stage,parse-frames-s1,ACCEPT,1.204
 exp-2-parse-plfplan-v2,restructure,parse,ACCEPT,0.734
 exp-1-warm128-v1,warm,sequences+literals,REJECT,0.672
 exp-3-parse-fidxalu-v1,dep-chain,parse-compressed-blocks,REJECT,-0.31
+exp-1-s0scopes-v1,instrumentation,stage0,REJECT,-2.399

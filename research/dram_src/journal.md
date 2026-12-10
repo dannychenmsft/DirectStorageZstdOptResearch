@@ -2268,3 +2268,21 @@ eval: UPLOAD source +0.5% Z 0.4; VRAM session -1.9% se 2.5%. 6-session confirm: 
 ### exseq-ctz64-v1: ACCEPT-OVERRIDE (neutral instruction cut)
 ES 27.6->27.3 (0.987, se 1.3%) UPLOAD, 26.8->26.6 (0.993, se 0.7%) VRAM; session 0.987 / 0.998. Not slower in either arm; -6 SALU + 1 s_wait_alu + 1 s_delay_alu on the gs chain, ISA 8164->8100 B. Kept per user policy. Commit 89f1f9d.
 ### litrefillahead-v1: REJECT (neutral; Lit span +2.5%/+3.6%); third deeper-Literals-prefetch neutral -> direction closed.
+
+## exp-3-seq-wave32-v1 — Run the AMD arena Sequences kernel as wave32 ([WaveSize(32)], cs_6_6 for that one shader) so the lane-0 decode chain is single-issued  [REJECT]
+
+- time 2026-12-10T02:09:53, explorer `exp-3`, class `latency`, stage `Decompress Sequences (MultiStream_64_LdsOutCache_128, LdsDecode; overlapped Lit+Seq span)`, on best `f964a64`
+- hypothesis: The Lit+Seq span is set by the longest stream's lane-0 chain (~260 cycles/sequence) in a wave64 whose exec is lane 0 only. Per the RDNA3/3.5 ISA rules (sec. 3.2.3), a wave64 still issues twice every VALU that writes an SGPR/VCC (9 v_cmp/v_add_co per sequence here, each followed by a depctr_va_vcc/sdst wait), and LDS ops are not pass-skipped (7 DS ops per sequence), and half-skipping of other VALUs is only opportunistic. A wave32 issues every instruction of the chain once and can use VOPD dual-issue. The per-sequence chain, and so the span, should shorten. Nothing in the decode logic changes.
+- verdict: **REJECT** — UPLOAD source passes -5.37% Z -4.7 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -3.91%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 61.8 | 64.3 | -3.91% | 1.58% | -2.6 |
+| UPLOAD Stage 2 | 59.4 | 61.8 | -3.94% | 1.48% | -2.8 |
+| UPLOAD Source passes | 35.5 | 37.5 | -5.37% | 1.20% | -4.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 29.9 | 31.6 | -5.70% | 3.46% | -1.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.3 | 26.7 | -1.87% | 2.12% | -0.9 |
+| UPLOAD Stage 1 | 1.6 | 1.7 | -2.84% | 4.01% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.2 | 1.5 | -92.31% | 525.68% | -2.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -2.29% | 3.38% | -0.7 |
+| VRAM Session | 61.6 | 62.1 | -0.88% | 1.60% | -0.6 |

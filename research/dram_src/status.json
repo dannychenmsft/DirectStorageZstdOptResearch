@@ -1,13 +1,16 @@
 {
- "iterations": 99,
+ "iterations": 100,
  "accepts": 35,
  "last": {
-  "id": "exp-4-exseq-ctz64-v1",
+  "id": "exp-3-seq-wave32-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 1.238,
-  "upload_z": 0.87,
-  "time": "2026-12-10T02:03:27"
+  "upload_speedup_pct": -5.37,
+  "upload_z": -4.73,
+  "time": "2026-12-10T02:09:53"
  },
- "best_commit": "ab44375",
- "queue": []
+ "best_commit": "f964a64",
+ "queue": [
+  "exp-2-seqfirst-v1",
+  "exp-4-exseq-storepre-v1"
+ ]
 }

@@ -98,3 +98,4 @@ exp-3-lit-prefetch-nobranch-v1,dep-chain,decompress-literals,REJECT,0.506
 exp-4-exseq-latepf-v1,wait,ExecuteSequences,REJECT,-3.236
 exp-2-litrefillahead-v1,dep-chain / deep-prefetch,"Literals (ZstdGpuInitHuffmanTableAndDecompressLiterals, overlapped Lit+Seq span)",REJECT,0.865
 exp-4-exseq-ctz64-v1,instr,ExecuteSequences,REJECT,1.238
+exp-3-seq-wave32-v1,latency,"Decompress Sequences (MultiStream_64_LdsOutCache_128, LdsDecode; overlapped Lit+Seq span)",REJECT,-5.37

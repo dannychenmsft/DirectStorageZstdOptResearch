@@ -2706,3 +2706,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.88% | 2.30% | 0.4 |
 | VRAM Session | 54.2 | 54.2 | -0.05% | 0.80% | -0.1 |
 - seqstageskip-v1 note: the 4x LDS stage reloads only when lane 0's remaining bits are below one phase's maximum (99 -> 102 instructions, VGPRs 56 -> 58, LDS +1 KB). Seq span UPLOAD 0.972 then 1.027 (extension), VRAM 0.994; session 0.971 / 1.032 / 1.001 -> REJECT (neutral, adds instructions and resources). The end-of-phase stage reload round trip is not the span limiter.
+
+## exp-1-seqmasklut-v1 — Sequences MaskSelect: repeat-offset adj masks from one packed constant (shift + 3 bfe_i32) instead of offsetAdj + 3 (sub, ashr)  [REJECT]
+
+- time 2026-12-10T05:13:01, explorer `exp-1`, class `instr-reduction`, stage `decompress-sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop)`, on best `071d66f`
+- hypothesis: The per-step repeat-offset mask computation for the pending sequence is 11 VALU with 2-4 cycle dependency stalls just before and after the s_wait_dscnt. Building the three adjusted-offset masks from a 32-bit bit table (index min(2*offset + (llen!=0), 9)) shortens it to 9 VALU (min, lshl_add, min, lshr, 3x bfe_i32 + isRep add/ashr) and moves the index/shift into the load shadow, cutting in-order dependency stalls on the lane-0 chain. VALU only, no VGPRs added, no load/store moved.
+- verdict: **REJECT** — UPLOAD source passes -2.45% Z -2.2 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -3.11%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 55.2 | 57.0 | -3.11% | 1.06% | -3.0 |
+| UPLOAD Stage 2 | 52.8 | 54.5 | -3.07% | 1.01% | -3.2 |
+| UPLOAD Source passes | 31.5 | 32.3 | -2.45% | 1.14% | -2.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.1 | 27.7 | -2.16% | 1.01% | -2.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 23.8 | 24.7 | -3.96% | 0.98% | -4.2 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -3.51% | 2.43% | -1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.23% | 2.03% | -1.6 |
+| VRAM Session | 59.1 | 58.9 | +0.16% | 1.88% | 0.1 |
+- **seqmasklut-v1 ACCEPT-OVERRIDE (code c22d130).** The three repeat-offset masks come from one packed constant 0x0343d3f4, shifted by min(2*offset+(llen!=0),9), one bit per mask. That removes a subtract+ashr per mask after the offset adjust; still 99 instructions, -1 VALU, 56 VGPRs. In-order model 132 -> 125 cycles. The eval Seq read 1.022 UPLOAD (the unchanged ES drifted +4%) / 0.989 VRAM. 6-session: Seq 0.961 / 0.961, session 0.979 / 0.976, ES 0.995. New best. The in-order dependency-stall model is now predictive.

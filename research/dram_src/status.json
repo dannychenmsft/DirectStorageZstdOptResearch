@@ -1,13 +1,15 @@
 {
- "iterations": 123,
+ "iterations": 124,
  "accepts": 37,
  "last": {
-  "id": "exp-1-seqstageskip-v1",
+  "id": "exp-1-seqmasklut-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.214,
-  "upload_z": 0.15,
-  "time": "2026-12-10T04:54:13"
+  "upload_speedup_pct": -2.454,
+  "upload_z": -2.2,
+  "time": "2026-12-10T05:13:01"
  },
- "best_commit": "edb2640",
- "queue": []
+ "best_commit": "071d66f",
+ "queue": [
+  "exp-3-lit-unroll4-v1"
+ ]
 }

@@ -1,15 +1,13 @@
 {
- "iterations": 20,
- "accepts": 5,
+ "iterations": 21,
+ "accepts": 6,
  "last": {
-  "id": "exp-1-arenawarm-ilv-v1",
+  "id": "exp-4-pf-hdrpipe-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.317,
-  "upload_z": 3.15,
-  "time": "2026-12-09T19:41:02"
+  "upload_speedup_pct": 1.204,
+  "upload_z": 1.23,
+  "time": "2026-12-09T19:43:41"
  },
- "best_commit": "3e7f004",
- "queue": [
-  "exp-4-pf-hdrpipe-v1"
- ]
+ "best_commit": "5301f1e",
+ "queue": []
 }

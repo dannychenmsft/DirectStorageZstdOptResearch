@@ -604,3 +604,28 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.14% | 0.37% | -0.4 |
 | UPLOAD Stage 0 :: Parse Frames | 1.0 | 1.0 | +1.05% | 5.33% | 0.2 |
 | VRAM Session | 674.0 | 669.8 | +0.62% | 0.32% | 1.9 |
+
+## exp-4-pf-hdrpipe-v1 — ParseFrame: pipeline the block-header walk (fetch the next header's 2 dwords as soon as the current header is decoded, consume at the next iteration) and replace the frame-header byteCount[] lookups with ALU  [ACCEPT]
+
+- time 2026-12-09T19:43:41, explorer `exp-4`, class `stage`, stage `parse-frames-s1`, on best `13479fc`
+- hypothesis: ParseFrames runs one thread per frame (about 12 active lanes), so every s_wait_loadcnt is exposed. Baseline ISA: each block iteration does up to 2-3 serialized buffer_load_b32 + s_wait_loadcnt 0. Those are the header Refill(24), the Skip partial-dword fetch, and the RLE Get(8) refill, each waited at once because of branch phi merges. At wave level about 2 round trips per block are almost always paid. The frame header also does 2 global_load_b32 of the local byteCount[] arrays (immediate constant buffer), each a dependent trip. Once a header is decoded, the next header's byte position is pure ALU (pos + 3 + (RLE ? 1 : size)). So 1 fetch per block suffices, and it can be issued before the per-block window/record bookkeeping and stores rather than after.
+- verdict: **ACCEPT** — pass-level: Stage 0 (us) +24.39% Z 60.3; Stage 0 :: Plan Last Frame (us) +6.98% Z 9.6; Stage 1 (us) +12.43% Z 17.4; Stage 1 :: Parse Frames (us) +154.04% Z 77.0; source passes +1.20% Z 1.2, session +0.59%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 679.9 | 675.8 | +0.59% | 1.09% | 0.5 |
+| UPLOAD Stage 2 | 638.2 | 639.5 | -0.23% | 1.14% | -0.2 |
+| UPLOAD Source passes | 351.2 | 347.0 | +1.20% | 0.97% | 1.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 328.7 | 328.8 | -0.06% | 1.25% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 220.2 | 220.3 | -0.08% | 1.27% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.4 | 55.4 | -0.02% | 0.95% | -0.0 |
+| UPLOAD Stage 1 | 21.7 | 19.3 | +12.43% | 0.63% | 17.4 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.5 | -0.18% | 0.99% | -0.2 |
+| UPLOAD Stage 0 | 15.4 | 12.4 | +24.39% | 0.32% | 60.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.2 | 9.3 | -0.68% | 0.78% | -0.9 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 1.6 | +154.04% | 0.79% | 77.0 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.9 | 3.7 | +6.98% | 0.68% | 9.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -0.09% | 0.54% | -0.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.35% | 0.45% | -0.8 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.53% | 0.32% | 1.6 |
+| VRAM Session | 666.6 | 657.5 | +1.39% | 0.13% | 10.4 |

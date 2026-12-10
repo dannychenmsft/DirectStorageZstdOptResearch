@@ -19,3 +19,4 @@ exp-3-parsewarm-v2,warm,parse-compressed-blocks,REJECT,0.477
 exp-3-parsewarm-v3,warm,parse-compressed-blocks,REJECT,-0.306
 exp-2-parse-plfplan-v1,restructure,parse,REJECT,2.124
 exp-1-arenawarm-ilv-v1,warm,sequences,ACCEPT,1.317
+exp-4-pf-hdrpipe-v1,stage,parse-frames-s1,ACCEPT,1.204

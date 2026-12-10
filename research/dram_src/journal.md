@@ -2136,3 +2136,20 @@ GATE NOTE: for a patch whose diff only touches ExecuteSequences, the source-pass
 UPLOAD: session 72.9 -> 65.3 ms (ratio 0.902 se 0.035, Z 2.8); overlapped Lit+Seq span 35.9 -> 30.1 (0.842); ES 0.982.
 VRAM: session 0.999 (se 0.059, noisy); span 32.2 -> 29.9 (0.929); ES 1.064 (se 0.064, noise - untouched).
 Kept: span faster in every eval round and both confirm arms. Lesson: removing the mid-body sync + taken branch (rare >64-bit reload) shortens the lane-0 chain - latency-path cuts win where pure instruction cuts (seqlooptrim) did not.
+
+## exp-3-seqstage-lookahead-v1 — Sequences LdsDecode: fill each phase stage from register lookahead loads issued one whole decode phase earlier (replaces the pre-flush stage loads and the refill warm round)  [REJECT]
+
+- time 2026-12-10T01:32:56, explorer `exp-3`, class `latency`, stage `Decompress Sequences (MultiStream_64_LdsOutCache_128, LdsDecode)`, on best `a516cec`
+- hypothesis: Today every phase end issues the next stage loads (6/lane) just before the flush and waits for them right after it (s_wait_loadcnt 0x4/0x2/0x0 before the stage ds_stores), so each phase exposes most of a PCIe round trip on UPLOAD (the flush is short), plus the refill warm round. Lane 0 cannot start the next phase until the stage is in LDS. Issuing the loads one whole decode phase (~128 sequences) earlier hides the round trip completely.
+- verdict: **REJECT** — UPLOAD source passes -5.01% Z -4.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.20%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 64.0 | 65.3 | -2.20% | 1.37% | -1.6 |
+| UPLOAD Stage 2 | 61.4 | 62.9 | -2.40% | 1.34% | -1.8 |
+| UPLOAD Source passes | 36.4 | 38.3 | -5.01% | 1.15% | -4.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 30.7 | 31.4 | -2.51% | 2.78% | -0.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.6 | 27.1 | +1.77% | 1.68% | 1.0 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +2.10% | 1.95% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.55% | 1.60% | 1.0 |
+| VRAM Session | 63.5 | 65.5 | -3.26% | 3.43% | -1.0 |

@@ -91,3 +91,4 @@ exp-1-seqlooptrim-v1,instr,"Decompress Sequences (arena _64_LdsOutCache_128, Lds
 exp-4-exseq-smalloffs-v1,memory,execute-sequences,ACCEPT,5.386
 exp-2-litwarmbackoff-v1,cross-pass-contention,Stage 2 (overlapped Literals+Sequences span),REJECT,1.688
 exp-1-seqrarefree-v1,latency,Decompress Sequences _64_LdsOutCache_128 (arena lane-0 decode loop),ACCEPT,9.197
+exp-3-seqstage-lookahead-v1,latency,"Decompress Sequences (MultiStream_64_LdsOutCache_128, LdsDecode)",REJECT,-5.014

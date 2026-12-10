@@ -1934,3 +1934,25 @@ Session confirmation (ab.py, new/prev = litseqoverlap build), UPLOAD / VRAM:
 - rep b32 6x3: 0.984 / 0.987 (se ~1.4%)
 8/8 arms faster, mean ~ -3.1%, no config slower -> kept (decode loop now 0 VMEM loads; LDS 3->16 KB per group).
 GATE AMENDMENT: the pass-level win path now ignores the overlapped 'Decompress Literals' / 'Decompress Sequences' scopes (OVERLAPPED_SCOPES in eval.py). Literals/Sequences proposals must win on UPLOAD source passes / session.
+
+## exp-1-seqscalarctl-v1 — Scalar control flow in the lane-0 sequence decode loop: wave-uniform trip count and a scalar >64-bit branch (LdsDecode only)  [ACCEPT]
+
+- time 2026-12-10T00:24:09, explorer `exp-1`, class `instr`, stage `Decompress Sequences (MultiStream_64_LdsOutCache_128, the timed LdsDecode arena kernel)`, on best `50e66cd`
+- hypothesis: After seq-ldsdecode the _64_128 decode loop is a serial per-sequence chain run by lane 0 alone (one stream per wave), so per-sequence latency is the Literals+Sequences critical path. Its control flow was still divergent: the trip count seqCntInPhase is a VGPR, so every iteration ended with v_cmp -> s_wait_alu va_vcc -> s_and_saveexec -> s_and_not1 -> s_cbranch_scc0 -> s_and_b64 exec (+2 phi movs), and the rare bitcnt>64 branch saved/cmpx/restored exec (s_mov exec, v_cmpx, s_cbranch_execz, then s_wait_alu + s_mov exec before the next VALU). These are serial issue slots plus a VALU->SALU round trip at the back edge on every sequence, off-overlapped with nothing (the wave is alone on its chain).
+- verdict: **ACCEPT** — UPLOAD source passes +10.92% Z 4.8 (session +5.45%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 77.4 | 73.2 | +5.45% | 2.25% | 2.3 |
+| UPLOAD Stage 2 | 74.9 | 70.5 | +5.90% | 2.19% | 2.5 |
+| UPLOAD Source passes | 48.8 | 43.9 | +10.92% | 2.07% | 4.8 |
+| UPLOAD Stage 2 :: Decompress Literals | 41.0 | 37.1 | +10.18% | 2.25% | 4.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.6 | 29.3 | -2.74% | 2.61% | -1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 3.1 | 1.8 | +84.33% | 19.17% | 2.4 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -5.92% | 4.49% | -1.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -4.72% | 3.59% | -1.4 |
+| VRAM Session | 80.5 | 75.6 | +6.06% | 5.00% | 1.1 |
+
+### seqscalarctl-v1 ACCEPT (UPLOAD source passes +10.92% Z 4.8; session +5.45% Z 2.3)
+First eval attempt hit 'does not match index' on zstdgpu_shaders.h (stale git index stat); git update-index --refresh fixed it.
+Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.939 / 0.940 (se 4.1/2.6%), b512 0.904 / 0.958 (se 4.8/2.3%). 4/4 arms faster; kept.

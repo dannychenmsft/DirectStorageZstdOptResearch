@@ -1,13 +1,13 @@
 {
- "iterations": 82,
- "accepts": 31,
+ "iterations": 83,
+ "accepts": 32,
  "last": {
-  "id": "exp-3-seq-ldsdecode-v1",
+  "id": "exp-1-seqscalarctl-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.319,
-  "upload_z": 1.24,
-  "time": "2026-12-10T00:09:20"
+  "upload_speedup_pct": 10.917,
+  "upload_z": 4.75,
+  "time": "2026-12-10T00:24:09"
  },
- "best_commit": "e820c2f",
+ "best_commit": "0e5fa69",
  "queue": []
 }

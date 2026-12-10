@@ -3000,6 +3000,42 @@ static void zstdgpu_ShaderEntry_InitFseTable(ZSTDGPU_PARAM_INOUT(zstdgpu_InitFse
 #endif
 }
 
+// The byte offset of the dword the next `zstdgpu_Backward_BitBuffer_V0_Refill` of `buffer` loads. Past the segment
+// start (no refill left, or a corrupt stream asking for more) it is the dword before it, as `Refill` would load.
+static inline uint32_t zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset(ZSTDGPU_PARAM_IN(zstdgpu_Backward_BitBuffer_V0) buffer)
+{
+    return zstdgpu_MaxU32(buffer.lastByteOffset, 4u) - 4u;
+}
+
+// `zstdgpu_Backward_BitBuffer_V0_Get` whose refill takes the dword from `nextDword`, loaded beforehand from
+// `zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset` (the refilled dword's address never depends on the stream
+// bits). After a refill, the caller loads the next one.
+static inline uint32_t zstdgpu_Backward_BitBuffer_V0_GetPreloaded(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) inoutBuffer, uint32_t nextDword, uint32_t bitcnt)
+{
+    ZSTDGPU_ASSERT(bitcnt <= 32);
+
+    if (inoutBuffer.bitcnt < bitcnt)
+    {
+        ZSTDGPU_ASSERT(inoutBuffer.hadlastrefill == false);
+        ZSTDGPU_ASSERT(inoutBuffer.lastByteOffset >= 4);
+        inoutBuffer.lastByteOffset -= 4;
+        const uint32_t nextByteOffset = inoutBuffer.lastByteOffset;
+        ZSTDGPU_ASSERT(nextByteOffset >= inoutBuffer.baseByteOffset);
+        ZSTDGPU_ASSERT(nextDword == zstdgpu_ByteOffsetLoadU32(inoutBuffer.buffer, nextByteOffset));
+
+        const uint32_t lobitcnt = nextByteOffset > inoutBuffer.baseByteOffset ? 0u : inoutBuffer.bitcntLast;
+        const uint32_t hibitcnt = 32u - lobitcnt;
+
+        inoutBuffer.bitbuf = (inoutBuffer.bitbuf << hibitcnt) | (nextDword >> lobitcnt);
+        inoutBuffer.bitcnt += hibitcnt;
+        inoutBuffer.hadlastrefill = !(nextByteOffset > inoutBuffer.baseByteOffset);
+    }
+
+    const uint32_t bits = zstdgpu_Backward_BitBuffer_V0_Top(inoutBuffer, bitcnt);
+    zstdgpu_Backward_BitBuffer_V0_Pop(inoutBuffer, bitcnt);
+    return bits;
+}
+
 static void zstdgpu_ShaderEntry_DecompressHuffmanWeights(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressHuffmanWeights_SRT) srt, uint32_t threadId)
 {
     const uint32_t cmpBlockCnt = srt.inCounters[0].Blocks_CMP;
@@ -3010,10 +3046,24 @@ static void zstdgpu_ShaderEntry_DecompressHuffmanWeights(ZSTDGPU_PARAM_INOUT(zst
     zstdgpu_Backward_BitBuffer_V0 buffer;
     zstdgpu_Backward_BitBuffer_V0_InitWithSegment(buffer, srt.inCompressedData, srt.inHufRefs[threadId]);
 
+    // Each thread walks one stream serially, so every load waited on is a full round trip. The two interleaved FSE
+    // states look up their table elements together, and refills take a dword loaded one refill ahead: after a
+    // refill, the next dword is loaded just before the next table lookups, so it is only waited on with them.
+    // At most one refill happens per iteration (and per pair of initial reads in a valid stream): a refill
+    // leaves at least 32 - 6 bits, more than one Huffman weight state update takes.
+    uint32_t nextDword = zstdgpu_ByteOffsetLoadU32(buffer.buffer, zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset(buffer));
+    uint32_t nextDwordFor = buffer.lastByteOffset; // `lastByteOffset` when `nextDword` was loaded
+
     const uint32_t initialBitcnt = srt.inFseInfos[zstdgpu_ComputeFseIndexHufW(threadId, cmpBlockCnt)].fseProbCountAndAccuracyLog2 >> 8;
 
-    uint32_t state0 = zstdgpu_Backward_BitBuffer_V0_Get(buffer, initialBitcnt);
-    uint32_t state1 = zstdgpu_Backward_BitBuffer_V0_Get(buffer, initialBitcnt);
+    uint32_t state0 = zstdgpu_Backward_BitBuffer_V0_GetPreloaded(buffer, nextDword, initialBitcnt);
+    if (buffer.lastByteOffset != nextDwordFor)
+    {
+        // Only a corrupt stream refills again here.
+        nextDword = zstdgpu_ByteOffsetLoadU32(buffer.buffer, zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset(buffer));
+        nextDwordFor = buffer.lastByteOffset;
+    }
+    uint32_t state1 = zstdgpu_Backward_BitBuffer_V0_GetPreloaded(buffer, nextDword, initialBitcnt);
 
     uint32_t fseTableOffset = zstdgpu_ComputeFseDataStartHufW(threadId, cmpBlockCnt);
     const uint32_t hufTableByteOffset = threadId * kzstdgpu_HuffmanWeightBytesPerTable;
@@ -3043,38 +3093,43 @@ static void zstdgpu_ShaderEntry_DecompressHuffmanWeights(ZSTDGPU_PARAM_INOUT(zst
     //                          Q: do we want LDS consumption? if our workload on Async in low-pri mode, the user might prefer to not use LDS at all
     while (1)
     {
+        if (buffer.lastByteOffset != nextDwordFor)
+        {
+            nextDword = zstdgpu_ByteOffsetLoadU32(buffer.buffer, zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset(buffer));
+            nextDwordFor = buffer.lastByteOffset;
+        }
+
         uint32_t offsetState0 = fseTableOffset + state0;
         uint32_t offsetState1 = fseTableOffset + state1;
 
+        // Both states are known here, so both table elements are fetched together (one round trip, not two).
+        // State 1's weight follows state 0's on every path, so both are peeked before either state is updated.
         const uint32_t fseElem0 = srt.inFseElems[offsetState0];
+        const uint32_t fseElem1 = srt.inFseElems[offsetState1];
         // peek
         ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(fseElem0));
+        ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(fseElem1));
 
         // update
         uint32_t bits0 = zstdgpu_FseElem_Bitcnt(fseElem0);
         uint32_t nextstate0 = zstdgpu_FseElem_NState(fseElem0);
         if (zstdgpu_Backward_BitBuffer_V0_CanRefill(buffer, bits0))
         {
-            state0 = nextstate0 + zstdgpu_Backward_BitBuffer_V0_Get(buffer, bits0);
+            state0 = nextstate0 + zstdgpu_Backward_BitBuffer_V0_GetPreloaded(buffer, nextDword, bits0);
         }
         else
         {
-            ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(srt.inFseElems[offsetState1]));
             break;
         }
 
         offsetState0 = fseTableOffset + state0;
-
-        const uint32_t fseElem1 = srt.inFseElems[offsetState1];
-        // peek
-        ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(fseElem1));
 
         // update
         uint32_t bits1 = zstdgpu_FseElem_Bitcnt(fseElem1);
         uint32_t nextstate1 = zstdgpu_FseElem_NState(fseElem1);
         if (zstdgpu_Backward_BitBuffer_V0_CanRefill(buffer, bits1))
         {
-            state1 = nextstate1 + zstdgpu_Backward_BitBuffer_V0_Get(buffer, bits1);
+            state1 = nextstate1 + zstdgpu_Backward_BitBuffer_V0_GetPreloaded(buffer, nextDword, bits1);
         }
         else
         {

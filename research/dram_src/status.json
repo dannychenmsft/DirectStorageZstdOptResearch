@@ -1,13 +1,15 @@
 {
- "iterations": 27,
+ "iterations": 29,
  "accepts": 8,
  "last": {
-  "id": "exp-4-pcb-fsewin-v1",
+  "id": "exp-2-stage0-cbplanlb-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 2.707,
-  "upload_z": 1.08,
-  "time": "2026-12-09T20:10:46"
+  "upload_speedup_pct": -0.294,
+  "upload_z": -0.09,
+  "time": "2026-12-09T20:15:59"
  },
- "best_commit": "b3d54d3",
- "queue": []
+ "best_commit": "a28c03a",
+ "queue": [
+  "exp-3-s0streamwarm-v1"
+ ]
 }

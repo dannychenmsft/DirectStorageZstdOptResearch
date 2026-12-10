@@ -795,3 +795,57 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 0 :: Parse Frames | 1.1 | 0.9 | +13.26% | 9.11% | 1.3 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -1.11% | 0.63% | -1.8 |
 | VRAM Session | 671.9 | 680.0 | -1.20% | 1.67% | -0.7 |
+
+## exp-1-litfetchswap-v1 — Literals: Huffman bitstream swap as a real branch that issues the next U64 fetch itself (fetch one U64 ahead; wait only at swaps)  [REJECT]
+
+- time 2026-12-09T20:13:43, explorer `exp-1`, class `dep-chain`, stage `literals`, on best `a28c03a`
+- hypothesis: In the baseline literal decode loops, zstdgpu_HuffmanStream_GetFromFetched does the data1->data0 swap as a FLATTENED select that reads data1 at every decode. The batched ConditionalFetch (after the 4th literal) loads data1. So the interior loop has an unconditional s_wait_loadcnt 0 at the top of every iteration, and each fetch is overlapped by only about 1 literal (one LDS lookup plus about 30 VALU). That wait is exposed in about 90% of iterations with 4 active lanes per wave. The bits are not needed until that lane's NEXT swap, which is 64 bits = 6-10 literals later. Issuing the fetch at the swap and reading data1 only inside a real branch lets each fetch overlap the decode of all literals until the next swap by any lane of the wave (in-order loadcnt). That hides L0/L2-hit fetch latency for both sources.
+- verdict: **REJECT** — UPLOAD source passes -0.28% Z -0.2 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.36%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 689.6 | 686.3 | +0.36% | 1.44% | 0.2 |
+| UPLOAD Stage 2 | 654.5 | 651.5 | +0.33% | 1.47% | 0.2 |
+| UPLOAD Source passes | 352.8 | 353.4 | -0.28% | 1.46% | -0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 336.8 | 332.9 | +1.03% | 1.43% | 0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 228.0 | 223.3 | +1.98% | 1.58% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.6 | 63.3 | -10.70% | 2.03% | -5.9 |
+| UPLOAD Stage 1 | 19.6 | 19.4 | +0.95% | 1.05% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.4 | 12.2 | +0.99% | 1.68% | 0.6 |
+| UPLOAD Stage 0 | 10.7 | 10.7 | +0.40% | 0.65% | 0.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.5 | 9.3 | +1.22% | 1.40% | 0.9 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.7 | +0.33% | 1.64% | 0.2 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.82% | 0.82% | 1.0 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +1.14% | 0.78% | 1.4 |
+| UPLOAD Stage 0 :: Parse Frames | 1.0 | 0.9 | +13.92% | 8.13% | 1.5 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.73% | 0.69% | -1.1 |
+| VRAM Session | 654.8 | 670.5 | -2.33% | 0.41% | -5.8 |
+
+## exp-2-stage0-cbplanlb-v1 — Count Blocks: in the last frame's walk, read each compressed candidate's lower bound (literals header from the block-header fetch, plus a sequences-header fetch overlapped with the next hop), so the post-barrier plan reads no source. Also skip the dangling past-last-block header fetch. ZstdGpuParseFramesPlanLastFrame permutation only.  [REJECT]
+
+- time 2026-12-09T20:15:59, explorer `exp-2`, class `dep-chain`, stage `stage0-count`, on best `a28c03a`
+- hypothesis: Serialized scopes put Count Blocks at 6.26 ms UPLOAD vs 3.67 ms VRAM, the whole Stage 0 gap. The per-batch critical path is the walk, then the barrier, then the plan. In the group with the last frame, the plan calls zstdgpu_CompressedBlockLowerBound per candidate: a source read of the literals header, then a dependent read of the sequences header (usually a cold miss), serially AFTER the walk. In addition, every lane's walk issues a header fetch past its last block that nothing uses, and the post-loop s_wait_loadcnt 0 waits on it. The batch's last frame has the most blocks in 139/269 batches, so that wasted miss (into the next batch's data) is on the critical path about half the time. Removing about 2 serial source round trips per batch: roughly -0.5 to -0.8 ms UPLOAD and -0.3 to -0.45 ms VRAM.
+- verdict: **REJECT** — UPLOAD source passes -0.29% Z -0.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.14%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 703.7 | 700.5 | +0.14% | 3.02% | 0.0 |
+| UPLOAD Stage 2 | 668.2 | 665.4 | +0.10% | 3.09% | 0.0 |
+| UPLOAD Source passes | 357.8 | 357.7 | -0.29% | 3.18% | -0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 345.9 | 342.9 | +0.58% | 2.88% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 233.0 | 231.6 | +0.09% | 3.67% | 0.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 57.0 | 56.9 | +0.02% | 1.96% | 0.0 |
+| UPLOAD Stage 1 | 19.9 | 20.0 | -0.60% | 2.12% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.6 | 12.5 | +0.72% | 2.38% | 0.3 |
+| UPLOAD Stage 0 | 10.8 | 10.5 | +3.55% | 1.40% | 2.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.6 | 9.6 | +0.31% | 2.53% | 0.1 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.9 | -7.02% | 2.87% | -2.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -2.02% | 1.82% | -1.1 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.48% | 1.97% | -0.2 |
+| UPLOAD Stage 0 :: Parse Frames | 1.2 | 1.1 | -9.71% | 22.85% | -0.5 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.50% | 0.45% | -1.1 |
+| VRAM Session | 667.9 | 668.4 | -0.07% | 0.41% | -0.2 |
+
+### Evaluator note (litfetchswap-v1, cbplanlb-v1 rejects)
+- **Per-lane fetch-ahead only pays off in low-occupancy serial kernels** (Huffman Weights at about 1 lane per stream, the parse walks). In the multi-wave Literals decode it made the pass 12-13% slower on both sources. There, occupancy already hides the L2 latency of the single all-lane refill.
+- cbplanlb (Count Blocks fetches the lower bound during its walk): UPLOAD Stage 0 -3.4% at Z 2.4 (noisy), VRAM Stage 0 +2% slower. Net neutral, with VGPRs up to 71.

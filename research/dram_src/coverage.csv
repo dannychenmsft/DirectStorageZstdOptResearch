@@ -103,3 +103,4 @@ exp-2-seqfirst-v1,scheduling / dispatch order,Stage 2 overlapped span: Decompres
 exp-4-exseq-storepre-v1,compute,ExecuteSequences,REJECT,0.433
 exp-3-seq-buildwave2-v1,latency,Decompress Sequences prologue (MultiStream_64_LdsOutCache_128 FSE table build),REJECT,0.592
 exp-4-exseq-loadpre-v1,compute,ExecuteSequences,REJECT,-1.233
+exp-1-seqstagepre-v1,latency,Decompress Sequences _64_LdsOutCache_128 stage round (per 128-sequence phase),REJECT,-13.724

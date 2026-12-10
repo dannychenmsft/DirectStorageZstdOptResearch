@@ -1,13 +1,13 @@
 {
- "iterations": 104,
+ "iterations": 105,
  "accepts": 36,
  "last": {
-  "id": "exp-4-exseq-loadpre-v1",
+  "id": "exp-1-seqstagepre-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.233,
-  "upload_z": -0.51,
-  "time": "2026-12-10T02:26:03"
+  "upload_speedup_pct": -13.724,
+  "upload_z": -7.15,
+  "time": "2026-12-10T02:28:12"
  },
- "best_commit": "f402729",
+ "best_commit": "0343ff4",
  "queue": []
 }

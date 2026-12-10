@@ -2360,3 +2360,22 @@ seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5
 | UPLOAD Stage 1 | 1.8 | 1.8 | -2.64% | 2.79% | -1.0 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -2.80% | 2.49% | -1.2 |
 | VRAM Session | 61.5 | 62.4 | -1.41% | 2.17% | -0.7 |
+
+## exp-1-seqstagepre-v1 — Sequences: prefetch the dwords below the LDS stage during decode; build the next stage by an in-LDS rotation instead of a global reload  [REJECT]
+
+- time 2026-12-10T02:28:12, explorer `exp-1`, class `latency`, stage `Decompress Sequences _64_LdsOutCache_128 stage round (per 128-sequence phase)`, on best `0343ff4`
+- hypothesis: Every 128-sequence decode phase ends with an exposed global round trip: the stage round issues 6 global loads per lane (the next 384-dword stage) and only the short flush overlaps them before COMMIT waits. On the lane-0-critical Sequences span that is ~1 round trip (L2 ~0.5-1 us, more from UPLOAD/PCIe) per ~22k-cycle phase. Removing a wait from the critical path is the pattern that has won (seqrarefree, seqpendnobranch).
+- verdict: **REJECT** — UPLOAD source passes -13.72% Z -7.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -8.55%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 61.6 | 67.2 | -8.55% | 2.74% | -3.4 |
+| UPLOAD Stage 2 | 59.1 | 64.6 | -8.70% | 2.59% | -3.7 |
+| UPLOAD Source passes | 34.7 | 40.1 | -13.72% | 2.22% | -7.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 30.2 | 35.5 | -14.98% | 1.63% | -10.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.9 | 27.0 | -0.93% | 3.44% | -0.3 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -4.47% | 5.60% | -0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.16% | 4.32% | -0.8 |
+| VRAM Session | 60.5 | 66.9 | -9.68% | 2.14% | -5.0 |
+### seqstagepre-v1 (exp-1): REJECT, Sequences span +17.6%/+19.6% (se 1.3-1.6%), source -13.7% Z -7.1. Second stage-prefetch loss (after seqstage-lookahead). Loads held in VGPRs across the decode phase are poison for the lane-0 chain: the in-order vmcnt / register-file pressure costs far more than the hidden stage round trip. Stage-prefetch direction CLOSED.
+### seq-buildwave2-v1: REJECT (Seq span 1.002 / 1.051). exseq-loadpre-v1: REJECT (ES 1.009 / 1.012, slightly slower both arms).

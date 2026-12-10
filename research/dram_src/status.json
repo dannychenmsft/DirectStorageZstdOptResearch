@@ -1,13 +1,13 @@
 {
- "iterations": 83,
+ "iterations": 84,
  "accepts": 32,
  "last": {
-  "id": "exp-1-seqscalarctl-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 10.917,
-  "upload_z": 4.75,
-  "time": "2026-12-10T00:24:09"
+  "id": "exp-4-exseq-fwdpipe-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 3.893,
+  "upload_z": 1.41,
+  "time": "2026-12-10T00:28:26"
  },
- "best_commit": "0e5fa69",
+ "best_commit": "0ee870e",
  "queue": []
 }

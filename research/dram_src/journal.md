@@ -1956,3 +1956,21 @@ GATE AMENDMENT: the pass-level win path now ignores the overlapped 'Decompress L
 ### seqscalarctl-v1 ACCEPT (UPLOAD source passes +10.92% Z 4.8; session +5.45% Z 2.3)
 First eval attempt hit 'does not match index' on zstdgpu_shaders.h (stale git index stat); git update-index --refresh fixed it.
 Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.939 / 0.940 (se 4.1/2.6%), b512 0.904 / 0.958 (se 4.8/2.3%). 4/4 arms faster; kept.
+
+## exp-4-exseq-fwdpipe-v1 — ExecuteSequences: 2-slot group pipeline, issue next group's loads before storing the previous group, with bpermute forwarding  [REJECT]
+
+- time 2026-12-10T00:28:26, explorer `exp-4`, class `pipeline`, stage `execute-sequences`, on best `0ee870e`
+- hypothesis: With metadata exhausted (grpsched-v1 removed most per-group metadata ALU but stayed neutral), each group still pays a full load round trip: the current loop cannot issue group g+1's loads until g is stored, because g+1's match sources may lie in g. In the critical (slowest) frame of each 128-frame batch, 91.1K groups form 25K runs of consecutive groups (mean 3.6). So about 66K groups follow another group directly and today wait for a fresh load round trip after the previous store. Issuing g+1's loads before g's store overlaps the two round trips. 39% of critical-frame groups have a match source inside the immediately preceding group; those lanes take the byte from the previous group's registers via ds_bpermute instead of memory.
+- verdict: **REJECT** — UPLOAD source passes +3.89% Z 1.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.06%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 75.5 | 75.4 | -0.06% | 2.62% | -0.0 |
+| UPLOAD Stage 2 | 72.7 | 72.9 | -0.43% | 2.57% | -0.2 |
+| UPLOAD Source passes | 45.2 | 43.5 | +3.89% | 2.65% | 1.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 36.9 | 37.3 | -1.20% | 2.86% | -0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 30.2 | 31.9 | -5.46% | 2.62% | -2.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 3.0 | 1.5 | +75.03% | 23.75% | 1.8 |
+| UPLOAD Stage 1 | 1.9 | 1.7 | +9.70% | 3.78% | 2.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +7.70% | 3.34% | 2.1 |
+| VRAM Session | 70.7 | 74.2 | -4.67% | 2.52% | -1.9 |

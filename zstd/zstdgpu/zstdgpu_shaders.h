@@ -4303,6 +4303,7 @@ typedef struct zstdgpu_Backward_SeqBitReader
     uint32_t bitpos;
 #if kzstdgpu_DecompressSequences_LdsDecode
     uint32_t bitbase;
+    // The LDS dword below the stage.
     zstdgpu_lds_uintptr_t stage;
 #endif
 } zstdgpu_Backward_SeqBitReader;
@@ -4385,11 +4386,12 @@ static inline zstdgpu_Backward_SeqBitReader_WindowDwords zstdgpu_Backward_SeqBit
 {
     zstdgpu_Backward_SeqBitReader_WindowDwords dwords;
 #if kzstdgpu_DecompressSequences_LdsDecode
-    const zstdgpu_lds_uintptr_t stageDw = reader.stage + (reader.bitpos >> 5u);
-    dwords.w = zstdgpu_LdsLoadU32(stageDw - 1u);
-    dwords.x = zstdgpu_LdsLoadU32(stageDw);
-    dwords.y = zstdgpu_LdsLoadU32(stageDw + 1u);
-    dwords.z = zstdgpu_LdsLoadU32(stageDw + 2u);
+    // `stage` is the dword below the stage, so the four reads are at offsets 0 to 3 from one address.
+    const zstdgpu_lds_uintptr_t belowDw = reader.stage + (reader.bitpos >> 5u);
+    dwords.w = zstdgpu_LdsLoadU32(belowDw);
+    dwords.x = zstdgpu_LdsLoadU32(belowDw + 1u);
+    dwords.y = zstdgpu_LdsLoadU32(belowDw + 2u);
+    dwords.z = zstdgpu_LdsLoadU32(belowDw + 3u);
 #else
     const uint32_t byteOffset = zstdgpu_MaxU32(zstdgpu_Backward_SeqBitReader_LastByteOffset(reader), 8u) - 8u;
 #ifdef __hlsl_dx_compiler
@@ -4459,13 +4461,15 @@ static inline void zstdgpu_Backward_SeqBitReader_ReadInitialStates(ZSTDGPU_PARAM
 
 // A decode table element of the LdsOutCache sequences kernel: the extra bit count and baseline of the element's symbol
 // (the decoded value is the baseline plus the extra bits), and the state bit count and next-state base (the next state
-// is the base plus the state bits).
+// is the base plus the state bits). `packed` holds the extra bit count in bits 0-4 and the state bit count in bits 6-9,
+// with bits 5 and 10 clear (see `zstdgpu_PackSeqArenaElem`).
 typedef struct zstdgpu_SeqTableElem
 {
     uint32_t extraBitcnt;
     uint32_t baseline;
     uint32_t stateBitcnt;
     uint32_t nstate;
+    uint32_t packed;
 } zstdgpu_SeqTableElem;
 
 // `tableType` is 0 for LL, 1 for OF, 2 for ML. An offset code is its extra bit count, and its baseline is `1 << code`;
@@ -4488,14 +4492,17 @@ static inline zstdgpu_SeqTableElem zstdgpu_SeqTableElem_FromFseElem(uint32_t fse
     }
     elem.stateBitcnt = zstdgpu_FseElem_Bitcnt(fseElem);
     elem.nstate = zstdgpu_FseElem_NState(fseElem);
+    elem.packed = elem.extraBitcnt | (elem.stateBitcnt << 6u);
     return elem;
 }
 
 // A sequence decode table element in the FSE arena, with the symbol already resolved to its extra bit count and
-// baseline when the table is built, so decoding reads no static table: the next-state base in bits 0-8 (it is below
-// the table size, at most 512), the state bit count in bits 9-12, the extra bit count in bits 13-17 (an offset code is
-// clamped as in `zstdgpu_SeqTableElem_FromFseElem`) and, for LL and ML, the baseline less `(1 << extra bit count) - 1`
-// (at most 68) in bits 18-31. Out-of-range symbols, in corrupt tables only, are clamped to the last code.
+// baseline when the table is built, so decoding reads no static table: the extra bit count in bits 0-4 (an offset code
+// is clamped as in `zstdgpu_SeqTableElem_FromFseElem`), the state bit count in bits 6-9 (at most 9), the next-state base
+// in bits 11-19 (it is below the table size, at most 512) and, for LL and ML, the baseline less
+// `(1 << extra bit count) - 1` (at most 68) in bits 20-31. Bits 5 and 10 are clear, so the sum of a sequence's three
+// elements holds the sum of their extra bit counts (at most 28 + 16 + 16) in bits 0-5 and the sum of their state bit
+// counts (at most 27) in bits 6-10. Out-of-range symbols, in corrupt tables only, are clamped to the last code.
 static inline uint32_t zstdgpu_PackSeqArenaElem(uint32_t tableType, uint32_t symbol, uint32_t stateBitcnt, uint32_t nstate)
 {
     uint32_t extraBitcnt = zstdgpu_MinU32(symbol, kzstdgpu_SeqOffset_Encoded_BitBase - 1);
@@ -4507,18 +4514,32 @@ static inline uint32_t zstdgpu_PackSeqArenaElem(uint32_t tableType, uint32_t sym
         extraBitcnt = info & 31u;
         baselineRest = (info >> 5u) - ((1u << extraBitcnt) - 1u);
     }
-    return (nstate & 0x1ffu) | ((stateBitcnt & 15u) << 9u) | (extraBitcnt << 13u) | (baselineRest << 18u);
+    // A valid table's next-state base plus `1 << stateBitcnt` is at most the table size, so every next state is below
+    // 512. A corrupt table's element breaking that goes to state 0 with no state bits: a state bit count is at most 9.
+    if ((nstate & 0x1ffu) + (1u << (stateBitcnt & 15u)) > kzstdgpu_MaxCount_FseElems)
+    {
+        stateBitcnt = 0u;
+        nstate = 0u;
+    }
+    return extraBitcnt | ((stateBitcnt & 15u) << 6u) | ((nstate & 0x1ffu) << 11u) | (baselineRest << 20u);
 }
 
-// The next-state base keeps the fields above it: the decoder masks every state to the table before it reads the table
+// The next-state base keeps the field above it: the decoder masks every state to the table before it reads the table
 // with it, and a valid next state (the base plus fewer than `1 << state bit count` state bits) is below the table size.
+// With `kzstdgpu_DecompressSequences_LdsDecode`, the base is masked instead, as soon as the element is read, and every
+// next state is below 512 (see `zstdgpu_PackSeqArenaElem`): it indexes the table as it is.
 static inline zstdgpu_SeqTableElem zstdgpu_SeqTableElem_FromArenaElem(uint32_t arenaElem, uint32_t tableType)
 {
     zstdgpu_SeqTableElem elem;
-    elem.extraBitcnt = (arenaElem >> 13u) & 31u;
-    elem.baseline = tableType == 1u ? 1u << elem.extraBitcnt : (arenaElem >> 18u) + ((1u << elem.extraBitcnt) - 1u);
-    elem.stateBitcnt = (arenaElem >> 9u) & 15u;
-    elem.nstate = arenaElem;
+    elem.extraBitcnt = arenaElem & 31u;
+    elem.baseline = tableType == 1u ? 1u << elem.extraBitcnt : (arenaElem >> 20u) + ((1u << elem.extraBitcnt) - 1u);
+    elem.stateBitcnt = (arenaElem >> 6u) & 15u;
+#if kzstdgpu_DecompressSequences_LdsDecode
+    elem.nstate = (arenaElem >> 11u) & 0x1ffu;
+#else
+    elem.nstate = arenaElem >> 11u;
+#endif
+    elem.packed = arenaElem;
     return elem;
 }
 
@@ -4543,9 +4564,18 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t bitcntLLen = elemLLen.extraBitcnt;
     const uint32_t bitcntMLen = elemMLen.extraBitcnt;
 
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // The bit counts of the three elements sum in a single add of the packed elements, rather than an extract each and
+    // then an add, on the serial path from one step's table reads to the next.
+    const uint32_t bitcntSums = elemOffs.packed + elemMLen.packed + elemLLen.packed;
+    const uint32_t bitcntValues = bitcntSums & 63u;
+    const uint32_t restbitcnt = (bitcntSums >> 6u) & 31u;
+#else
+    const uint32_t bitcntValues = bitcntOffs + bitcntMLen + bitcntLLen;
+#endif
+
     // Offs extra bits (at most 28) lead the window, then MLen and LLen extra bits (at most 16 each).
     const uint32_t bitsOffs = ((uint32_t)(window >> 32u) >> ((32u - bitcntOffs) & 31u)) & ((1u << bitcntOffs) - 1u);
-    const uint32_t bitcntValues = bitcntOffs + bitcntMLen + bitcntLLen;
     const uint32_t bitsMLenLLen = (uint32_t)(window >> ((64u - bitcntValues) & 63u));
     const uint32_t bitsLLen = bitsMLenLLen & ((1u << bitcntLLen) - 1u);
     const uint32_t bitsMLen = (bitsMLenLLen >> bitcntLLen) & ((1u << bitcntMLen) - 1u);
@@ -4559,7 +4589,9 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t restbitcntLLen = elemLLen.stateBitcnt;
     const uint32_t restbitcntMLen = elemMLen.stateBitcnt;
     const uint32_t restbitcntOffs = elemOffs.stateBitcnt;
+#if !kzstdgpu_DecompressSequences_LdsDecode
     const uint32_t restbitcnt = restbitcntLLen + restbitcntMLen + restbitcntOffs;
+#endif
     const uint32_t bitcnt = bitcntValues + restbitcnt;
 
 #if kzstdgpu_DecompressSequences_LdsDecode
@@ -4572,7 +4604,8 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t restWindowHi = ((uint32_t)window & restSelect) | ((uint32_t)(window >> 32u) & ~restSelect);
     const uint32_t restWindowLo = (windowBelow & restSelect) | ((uint32_t)window & ~restSelect);
     const uint64_t restWindow = ((uint64_t)restWindowHi << 32u) | restWindowLo;
-    const uint32_t restBits = (uint32_t)(restWindow >> (((bitcntValues & 32u) - bitcnt) & 63u));
+    // `((bitcntValues & 32) - bitcnt) & 63`, with one less step.
+    const uint32_t restBits = (uint32_t)(restWindow >> ((0u - (bitcntValues & 31u) - restbitcnt) & 63u));
 #else
     ZSTDGPU_UNUSED(windowBelow);
     uint32_t restBits = (uint32_t)(window >> ((64u - bitcnt) & 63u));
@@ -4584,6 +4617,19 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     }
 #endif
 
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // A valid next-state base, `(x << state bit count) - table size`, has its low `state bit count` bits clear, so adding
+    // the state bits inserts them: one bitfield insert, with a mask made from the element alone, rather than an extract
+    // and an add, on the serial path from one step's table reads to the next. Bounding each mask by 511, a no-op as a
+    // state bit count is at most 9 (see `zstdgpu_PackSeqArenaElem`), keeps the compiler from turning the masking of the
+    // state bits back into an extract.
+    const uint32_t restmaskOffs = zstdgpu_MinU32((1u << restbitcntOffs) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
+    const uint32_t restmaskMLen = zstdgpu_MinU32((1u << restbitcntMLen) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
+    const uint32_t restmaskLLen = zstdgpu_MinU32((1u << restbitcntLLen) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
+    stateOffs = (restBits & restmaskOffs) | (elemOffs.nstate & ~restmaskOffs);
+    stateMLen = ((restBits >> restbitcntOffs) & restmaskMLen) | (elemMLen.nstate & ~restmaskMLen);
+    stateLLen = ((restBits >> (restbitcntOffs + restbitcntMLen)) & restmaskLLen) | (elemLLen.nstate & ~restmaskLLen);
+#else
     const uint32_t restOffs = restBits & ((1u << restbitcntOffs) - 1u);
     const uint32_t restMLen = (restBits >> restbitcntOffs) & ((1u << restbitcntMLen) - 1u);
     const uint32_t restLLen = (restBits >> (restbitcntOffs + restbitcntMLen)) & ((1u << restbitcntLLen) - 1u);
@@ -4591,6 +4637,7 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     stateLLen = elemLLen.nstate + restLLen;
     stateMLen = elemMLen.nstate + restMLen;
     stateOffs = elemOffs.nstate + restOffs;
+#endif
 
     zstdgpu_Backward_SeqBitReader_Skip(reader, bitcnt);
 }
@@ -5441,11 +5488,14 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 #endif
 
 #if kzstdgpu_DecompressSequences_FseArena
-    // Valid states are below the table size; masking keeps the reads of corrupt streams inside the group's slot.
-    #define ZSTDGPU_FSE_TABLE_INDEX(start, state) ((start) + ((state) & (kzstdgpu_MaxCount_FseElems - 1u)))
 #if kzstdgpu_DecompressSequences_LdsDecode
+    // Every state is below 512: the initial ones are masked once read, and the next ones are made below it with no mask
+    // on the serial path from one step's table reads to the next (see `zstdgpu_SeqTableElem_FromArenaElem`).
+    #define ZSTDGPU_FSE_TABLE_INDEX(start, state) ((start) + (state))
     #define ZSTDGPU_SEQ_TABLE_LOAD(index) zstdgpu_LdsLoadU32(GS_SeqFseTables + (index))
 #else
+    // Valid states are below the table size; masking keeps the reads of corrupt streams inside the group's slot.
+    #define ZSTDGPU_FSE_TABLE_INDEX(start, state) ((start) + ((state) & (kzstdgpu_MaxCount_FseElems - 1u)))
     #define ZSTDGPU_SEQ_TABLE_LOAD(index) srt.inoutFseArena[index]
 #endif
     #define ZSTDGPU_SEQ_TABLE_ELEM(tableElem, tableType) zstdgpu_SeqTableElem_FromArenaElem(tableElem, tableType)
@@ -5465,7 +5515,10 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     ZSTDGPU_ASSERT(streamsPerWave == 1u);
     ZSTDGPU_ASSERT(cacheDwordsPerStream == kzstdgpu_DecompressSequences_LdsStoreCache_DwCount);
     const bool waveOwnsStream = waveStreamBase < waveStreamEnd;
-    bitBuffer.stage = GS_SeqStage + seqStreamIdxInGroup * kzstdgpu_SeqStage_DwCount;
+    // The reader holds the dword below the stage of lane 0, the only lane decoding (the others decode nothing, so what
+    // their reads return is unused): the value is then uniform, and the compiler keeps the stage's offset in it rather
+    // than adding the offset to the address of every window read.
+    bitBuffer.stage = WaveReadLaneAt(GS_SeqStage + seqStreamIdxInGroup * kzstdgpu_SeqStage_DwCount - 1u, 0);
     uint32_t stageTopDw = WaveReadLaneAt(ZSTDGPU_BACKWARD_BITBUF(Restage)(bitBuffer, kzstdgpu_SeqStage_DwCount), 0);
     uint32_t stageDw[kzstdgpu_SeqStage_LoadsPerLane];
     #define ZSTDGPU_SEQ_STAGE_ISSUE()                                                                                   \
@@ -5496,6 +5549,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 
         uint32_t stateLLen, stateOffs, stateMLen;
         ZSTDGPU_BACKWARD_BITBUF(ReadInitialStates)(bitBuffer, initBitcntLLen, initBitcntOffs, initBitcntMLen, stateLLen, stateOffs, stateMLen);
+#if kzstdgpu_DecompressSequences_FseArena && kzstdgpu_DecompressSequences_LdsDecode
+        stateLLen &= kzstdgpu_MaxCount_FseElems - 1u;
+        stateOffs &= kzstdgpu_MaxCount_FseElems - 1u;
+        stateMLen &= kzstdgpu_MaxCount_FseElems - 1u;
+#endif
 
         const uint32_t storeCacheThreadOffset = seqStreamIdxInGroup * cacheDwordsPerStream;
         // The k-th sequence of a decode phase lives at `k ^ storeCacheSwizzle` in the stream's cache: within k's row of

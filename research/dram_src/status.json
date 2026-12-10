@@ -1,13 +1,13 @@
 {
- "iterations": 110,
+ "iterations": 111,
  "accepts": 36,
  "last": {
-  "id": "exp-3-litmasksel-v1",
+  "id": "exp-3-hufw-splitbar-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.849,
-  "upload_z": -0.43,
-  "time": "2026-12-10T03:10:26"
+  "upload_speedup_pct": -16.361,
+  "upload_z": -7.61,
+  "time": "2026-12-10T03:30:04"
  },
- "best_commit": "735f27c",
+ "best_commit": "907cdfe",
  "queue": []
 }

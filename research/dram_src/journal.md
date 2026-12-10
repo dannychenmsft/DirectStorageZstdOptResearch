@@ -2472,3 +2472,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 | 1.9 | 1.7 | +9.75% | 3.51% | 2.5 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +8.03% | 2.82% | 2.6 |
 | VRAM Session | 57.3 | 57.1 | +0.28% | 1.78% | 0.2 |
+
+## exp-3-hufw-splitbar-v1 — Split the Huffman-weights UAV->SRV barrier around the Decompress Sequences dispatch so Sequences overlaps DHW + DecodeHW  [REJECT]
+
+- time 2026-12-10T03:30:04, explorer `exp-3`, class `barrier/concurrency (host-only)`, stage `Stage 2 pre-span (Huffman weights -> Decompress Sequences)`, on best `907cdfe`
+- hypothesis: Since seqfirst, the Lit+Seq span tail is the slowest Sequences stream. Today Seq starts only after the full barrier that follows Decompress Huffman Weights + Decode Huffman Weights (~0.7 ms/session UPLOAD best arm: DHW 692 us, ~26 us/batch x ~25 batches, plus its barrier drain). Seq does not touch the Huffman weights, so it can start right after InitFseTable(HufW)/FseElems barrier. Lit still needs the weights. With a split barrier (BEGIN after DecodeHW, END after the Seq dispatch, before Lit) the Seq waves launch while DHW runs and Lit waits only on DHW (as before). Expected: span tail moves earlier by up to the DHW duration per batch.
+- verdict: **REJECT** — UPLOAD source passes -16.36% Z -7.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -7.62%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 62.0 | 66.9 | -7.62% | 2.59% | -3.2 |
+| UPLOAD Stage 2 | 59.3 | 64.4 | -8.30% | 2.49% | -3.6 |
+| UPLOAD Source passes | 34.9 | 41.5 | -16.36% | 2.57% | -7.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 29.9 | 0.0 | +3765629.60% | 0.00% | 109096.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.1 | 25.3 | +6.68% | 2.75% | 2.3 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +9.67% | 4.70% | 1.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +9.35% | 3.70% | 2.3 |
+| VRAM Session | 59.7 | 66.9 | -11.08% | 5.35% | -2.3 |
+### hufw-splitbar-v1 (exp-3): REJECT, session +8.3% / +12.5% slower (source -16.4% Z -7.6). AMD driver resolves the split-barrier END as a full wait on all prior dispatches, so Literals queued behind Sequences - the overlap from litseqoverlap/seqfirst was lost. Split barriers are NOT release/acquire on this driver: don't place a split-barrier end between concurrently intended dispatches.

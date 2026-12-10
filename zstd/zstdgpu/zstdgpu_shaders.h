@@ -1371,6 +1371,26 @@ static uint32_t zstdgpu_PropagateFseTableIndex(ZSTDGPU_RW_BUFFER_GLC(uint32_t) i
 
 #endif
 
+#ifndef kzstdgpu_ParseCompressedBlocks_WarmSrc
+#define kzstdgpu_ParseCompressedBlocks_WarmSrc 1
+#endif
+
+#if defined(__hlsl_dx_compiler) && kzstdgpu_ParseCompressedBlocks_WarmSrc
+// Touches the 64 B lines holding bytes `byteOffs + k * 64` for k in [lineBeg, lineEnd) (compile-time constants) with
+// independent loads, clamped to the dword holding `lastByte`: the serial bit-buffer reads of the block headers
+// that follow then hit L2 instead of each paying the source latency of a new line. Returns the OR of the loaded
+// dwords, which the caller must keep alive.
+static uint32_t zstdgpu_ParseCompressedBlocks_WarmLines(ZSTDGPU_RO_BUFFER(uint32_t) buffer, uint32_t byteOffs, uint32_t lastByte, uint32_t lineBeg, uint32_t lineEnd)
+{
+    uint32_t acc = 0;
+    [unroll] for (uint32_t k = lineBeg; k < lineEnd; ++k)
+    {
+        acc |= buffer[zstdgpu_MinU32(byteOffs + (k << 6u), lastByte) >> 2u];
+    }
+    return acc;
+}
+#endif
+
 static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseCompressedBlocks_SRT) srt, uint32_t threadId)
 {
     if (threadId >= srt.compressedBlockCount)
@@ -1386,6 +1406,20 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
      */
     const uint32_t entropyOnly = zstdgpu_DecodeBlockIsEntropyOnly(blockRef.size);
     blockRef.size = zstdgpu_DecodeBlockSize(blockRef.size);
+
+#if defined(__hlsl_dx_compiler) && kzstdgpu_ParseCompressedBlocks_WarmSrc
+    // The literals header, Huffman tree description and jump table sit in the first lines of the block, the
+    // sequences section header and FSE tables right after the literals. The first lines are loaded together
+    // and the first read of the block is ordered after them (a block is never 2^30 bytes, so `offs` is
+    // unchanged): one source round trip instead of one per line the header reads cross.
+    const uint32_t warmLastByte = blockRef.offs + zstdgpu_MaxU32(blockRef.size, 1u) - 1u;
+    uint32_t warmAcc = zstdgpu_ParseCompressedBlocks_WarmLines(srt.inCompressedData, blockRef.offs, warmLastByte, 0u, 4u);
+    blockRef.offs |= warmAcc & (blockRef.size >> 30u);
+    #define ZSTDGPU_PARSE_WARM_SEQUENCES_SECTION(litSectionEnd) \
+        warmAcc |= zstdgpu_ParseCompressedBlocks_WarmLines(srt.inCompressedData, (litSectionEnd), warmLastByte, 0u, 3u)
+#else
+    #define ZSTDGPU_PARSE_WARM_SEQUENCES_SECTION(litSectionEnd)
+#endif
 
     zstdgpu_Forward_BitBuffer_InitWithSegment(buffer, srt.inCompressedData, blockRef, srt.compressedBufferSizeInBytes);
 
@@ -1462,6 +1496,8 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
             regeneratedSize = zstdgpu_Forward_BitBuffer_Get(buffer, 24 - 4);
         }
 
+        ZSTDGPU_PARSE_WARM_SEQUENCES_SECTION(zstdgpu_Forward_BitBuffer_GetByteOffset(buffer) + ((literalBlockType == 0) ? regeneratedSize : 1u));
+
         if (literalBlockType == 0)
         {
             outBlockData.literal.offs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
@@ -1521,6 +1557,8 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
             regeneratedSize = zstdgpu_Forward_BitBuffer_Get(buffer, 18);
             compressedSize = zstdgpu_Forward_BitBuffer_Get(buffer, 18);
         }
+
+        ZSTDGPU_PARSE_WARM_SEQUENCES_SECTION(zstdgpu_Forward_BitBuffer_GetByteOffset(buffer) + compressedSize);
 
         if (kzstdgpu_MaxCount_LiteralBytes < regeneratedSize)
         {
@@ -1929,6 +1967,12 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
         srt.inoutSeqStreamToMLenFseId[outBlockData.seqStreamIndex] = fseTableIndexMLen;
         srt.inoutSeqStreamToBlockId[outBlockData.seqStreamIndex]   = blockIndexInFrame;
     }
+
+#if defined(__hlsl_dx_compiler) && kzstdgpu_ParseCompressedBlocks_WarmSrc
+    // Keeps the warm loads alive: a block is never 2^30 bytes, so the definitions are unchanged.
+    tableDefs |= (blockRef.size >> 30u) != 0u ? warmAcc : 0u;
+#endif
+    #undef ZSTDGPU_PARSE_WARM_SEQUENCES_SECTION
 
     srt.inoutCompressedBlocks[threadId] = outBlockData;
     srt.inoutBlockTableDefs[threadId] = tableDefs;

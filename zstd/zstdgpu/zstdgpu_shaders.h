@@ -3477,11 +3477,10 @@ static const uint32_t kzstdgpu_WarmLinesPerLane = 16u;
 // The lines touched are 128 B, the L2 line size, on the premise that a miss fills the whole line (both 64 B halves).
 static const uint32_t kzstdgpu_WarmLineShift = 7u;
 
-// [Decompress Sequences] refill warm rounds: the lines each lane touches per round, and the warmed lead (bytes
-// below a stream's refill position) under which a stream asks for the next round, per sequence of a decode phase.
-// The wave waits for each round, so the lead only has to cover one decode phase, which typically reads well under
-// 8 bytes per sequence of a stream (256 bytes for a 32-sequence phase).
-static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = 8u;
+// [Decompress Sequences] refill warm rounds: the lines each lane touches per round (`kzstdgpu_SeqRefillWarmLinesPerLane`,
+// with the kernel), and the warmed lead (bytes below a stream's refill position) under which a stream asks for the next
+// round, per sequence of a decode phase. The wave waits for each round, so the lead only has to cover one decode phase,
+// which typically reads well under 8 bytes per sequence of a stream (256 bytes for a 32-sequence phase).
 static const uint32_t kzstdgpu_SeqRefillWarmMarginBytesPerSeq = 8u;
 
 // [Decompress Literals] rolling warm: the lines of a stream a warm round touches (fewer if the stream has fewer than
@@ -4776,6 +4775,12 @@ static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_I
 #ifndef kzstdgpu_DecompressSequences_ThreadsPerStream
 #define kzstdgpu_DecompressSequences_ThreadsPerStream 4
 #define kzstdgpu_DecompressSequences_ThreadsPerStream_UNDEF 1
+#endif
+
+#ifdef __hlsl_dx_compiler
+// A stream has `kzstdgpu_DecompressSequences_ThreadsPerStream` lanes at any wave size, and a refill warm round
+// touches 8 lines per lane, up to 64 lines (8 KB) per stream.
+static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = kzstdgpu_DecompressSequences_ThreadsPerStream > 8 ? 64u / kzstdgpu_DecompressSequences_ThreadsPerStream : 8u;
 #endif
 
 // Whether the kernel builds its LL/OF/ML decode tables in the FSE arena (1, the default) or reads the

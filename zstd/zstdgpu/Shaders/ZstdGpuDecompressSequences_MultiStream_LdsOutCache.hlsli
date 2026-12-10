@@ -35,8 +35,9 @@
 #   error 'kzstdgpu_DecompressSequences_ThreadsPerStream' must be defined before including this '.hlsli'
 #endif
 
-#if kzstdgpu_DecompressSequences_ThreadsPerStream < 1 || kzstdgpu_DecompressSequences_ThreadsPerStream > 8
-#   error 'kzstdgpu_DecompressSequences_ThreadsPerStream' must be in range [1, 8]
+// Up to 32: each wave of a group owns `TgSizeX / ThreadsPerStream / waveCount` streams, at least one at wave32.
+#if kzstdgpu_DecompressSequences_ThreadsPerStream < 1 || kzstdgpu_DecompressSequences_ThreadsPerStream > 32
+#   error 'kzstdgpu_DecompressSequences_ThreadsPerStream' must be in range [1, 32]
 #endif
 
 #if (kzstdgpu_DecompressSequences_ThreadsPerStream & (kzstdgpu_DecompressSequences_ThreadsPerStream - 1)) != 0

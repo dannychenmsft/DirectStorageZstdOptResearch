@@ -629,3 +629,9 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.35% | 0.45% | -0.8 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.53% | 0.32% | 1.6 |
 | VRAM Session | 666.6 | 657.5 | +1.39% | 0.13% | 10.4 |
+
+### Evaluator note (after exp-4-pf-hdrpipe-v1 accept, 5301f1e)
+- **New lever: cut DEPENDENT source fetches in serial walks.** Pipelining the next block header and replacing the byteCount[] lookups with ALU took Stage 1 Parse Frames from 4.1 to 1.6 ms on both sources and Stage 0 from 15.4 to 12.4 ms on UPLOAD. Warming does not help hop-chains whose hops are tens of KB apart.
+- plfplan-v1 removed Plan Last Frame (4.1 to 0.3 ms) but bloated the shared ParseFrames shader (VGPRs 63 to 66, 1 KB LDS), so Stage 1 Parse Frames got 14-20% slower. v2 must put the plan code in a separate permutation.
+- parsewarm-v3: VRAM Parse Compressed Blocks -3%, UPLOAD neutral, so rejected for this objective.
+- Gaps on HEAD 69fe2f4 (UPLOAD vs VRAM, ms): Stage 0 12.4 vs 8.5 (Plan Last Frame 3.7 vs 2.1); Parse Compressed Blocks 9.3 vs 7.7; Huffman Weights 15.4 vs 14.4; Sequences/Literals at parity.

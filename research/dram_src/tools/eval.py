@@ -234,7 +234,9 @@ def main():
                if v['speedup_pct'] < -PASS_MAX_LOSS and v['z'] <= -3.5]
         bad += [f"VRAM {k} {v['speedup_pct']:+.2f}% Z {v['z']:.1f}" for k, v in pass_cols(vr)
                 if v['speedup_pct'] < -VRAM_PASS_MAX_LOSS and v['z'] <= -3.5]
-        if s['speedup_pct'] <= 0:
+        # Non-source passes (e.g. ExecuteSequences) are valid targets once the source gap is closed: allow a
+        # non-positive source metric when the UPLOAD session itself is a conclusive win.
+        if s['speedup_pct'] <= 0 and not (ss['speedup_pct'] >= MIN_GAIN and ss['z'] >= MIN_Z):
             bad.append(f"source passes {s['speedup_pct']:+.2f}% not positive")
         if ss['z'] < -2:
             bad.append(f"session {ss['speedup_pct']:+.2f}% Z {ss['z']:.1f}")

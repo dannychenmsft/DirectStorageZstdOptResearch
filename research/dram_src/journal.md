@@ -2832,3 +2832,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +5.23% | 5.70% | 0.9 |
 | VRAM Session | 54.0 | 53.3 | +0.95% | 5.59% | 0.2 |
 - earlyes-v1 note: an ES-early dispatch right after Literals, with no barrier. One group per frame waits (bounded) for the frame's Lit/Seq done flags, then executes it; an atomic claim makes the existing post-barrier ES an idempotent fallback. Byte-exact; the early path took essentially all frames (post-ES about 0.1 ms). But the session did not improve: eval 1.002 / 0.991; 6-session 1.116 UPLOAD (se 6.7%) / 1.023 VRAM -> REJECT. The waiting ES groups occupy wave slots and CU resources while Seq/Lit run, so the overlap is not free when Seq/Lit already fill the GPU at b128. A possible v2 would launch early-ES groups only for frames already complete (a host-sized second dispatch or an indirect dispatch fed by the last-arriver); otherwise this lever is closed at b128.
+
+## exp-3-lit-quadbound-v1 — Literals quad loop: hoist the +3 out of the loop bound (dwordIdx < max(end,3)-3)  [REJECT]
+
+- time 2026-12-10T06:02:15, explorer `exp-3`, class `instr-reduction`, stage `Literals (ZstdGpuInitHuffmanTableAndDecompressLiterals)`, on best `4d3271e`
+- hypothesis: The quad-loop test `dwordIdx + 3u < dwordIdxEnd` recomputes dwordIdx+3 every iteration and the compiler lowers the loop with a saveexec/and_not1 pair whose SGPR results need s_wait_alu depctr_sa_sdst stalls. A loop-invariant bound gives a plain v_cmp + s_and exec + cbranch_execz back edge. Per the lit-entrysum/lit-unroll4 lesson, Literals instruction count matters through SIMD issue contention while Literals overlaps Sequences.
+- verdict: **REJECT** — UPLOAD source passes -3.23% Z -0.7 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.99%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 51.5 | 52.9 | -2.99% | 4.87% | -0.6 |
+| UPLOAD Stage 2 | 48.9 | 50.1 | -2.67% | 4.81% | -0.6 |
+| UPLOAD Source passes | 31.4 | 32.3 | -3.23% | 4.85% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.8 | 27.3 | -2.03% | 4.62% | -0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 20.1 | 20.6 | -2.65% | 4.94% | -0.6 |
+| UPLOAD Stage 1 | 1.8 | 1.9 | -8.01% | 6.42% | -1.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -6.42% | 5.64% | -1.2 |
+| VRAM Session | 48.7 | 48.4 | +0.60% | 1.51% | 0.4 |
+- **lit-quadbound-v1 ACCEPT-OVERRIDE (code 89d82a7).** The Literals quad-loop test is hoisted to dwordIdx < max(end,3)-3, computed once. 197 -> 193 instructions per quad iteration, 2 SALU dependency stalls removed, no resource change. UPLOAD read 1.021 with the unchanged ES drifting 1.027 (se 5%); VRAM span 0.997, session 0.994. A trivial, not-slower instruction cut. New best.

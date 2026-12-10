@@ -1,13 +1,13 @@
 {
- "iterations": 130,
+ "iterations": 131,
  "accepts": 39,
  "last": {
-  "id": "exp-2-earlyes-v1",
+  "id": "exp-3-lit-quadbound-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -38.905,
-  "upload_z": -6.99,
-  "time": "2026-12-10T05:53:16"
+  "upload_speedup_pct": -3.225,
+  "upload_z": -0.69,
+  "time": "2026-12-10T06:02:15"
  },
- "best_commit": "edd0976",
+ "best_commit": "4d3271e",
  "queue": []
 }

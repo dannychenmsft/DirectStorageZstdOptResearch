@@ -1,13 +1,13 @@
 {
- "iterations": 119,
+ "iterations": 120,
  "accepts": 37,
  "last": {
-  "id": "exp-1-seqbitcnt-v1",
+  "id": "exp-3-lit-wincarry-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 1.547,
-  "upload_z": 1.09,
-  "time": "2026-12-10T04:25:04"
+  "upload_speedup_pct": -7.997,
+  "upload_z": -3.03,
+  "time": "2026-12-10T04:40:16"
  },
- "best_commit": "1bdc4b7",
+ "best_commit": "599553d",
  "queue": []
 }

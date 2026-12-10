@@ -2634,3 +2634,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +3.62% | 2.34% | 1.5 |
 | VRAM Session | 57.6 | 58.0 | -0.52% | 3.50% | -0.1 |
 - **seqbitcnt-v1 ACCEPT-OVERRIDE (code a29ff88).** The arena element packs extra+state bit count, so the state-bit shift uses one fewer dependent op on the lane-0 chain (2 waits -> 1, 99 instructions, 56 VGPRs). Seq span 0.989 (eval) and 0.985 (6-session) UPLOAD. The VRAM first run was noisy (unchanged ES moved +5.5%); the clean VRAM rerun gave Seq 1.007 (se 0.8%), session 1.003. Kept as a correct chain cut that is faster on the target (UPLOAD) and neutral in VRAM. New best.
+
+## exp-3-lit-wincarry-v1 — Literals interior loop: carry the Huffman window across dwords, first table load of the next dword issued right after the 4th decode  [REJECT]
+
+- time 2026-12-10T04:40:16, explorer `exp-3`, class `dep-chain`, stage `Decompress Literals (Lit+Seq span; Literals interior 4-decode loop)`, on best `599553d`
+- hypothesis: In the interior loop every dword group starts with a full window rebuild that sits between the 4th table load of the previous dword and the 1st table load of the next one. The chain after the 4th ds_load returns is: v_bfe -> v_add (bitPos) -> v_cmp 63 -> s_wait_alu va_vcc -> v_cndmask (Advance) -> ds_min, store, s_wait_loadcnt (data2), exec loop tail -> v_sub 63-bitPos -> v_lshrrev_b64 -> v_or (BeginWindow) -> peek -> addr -> ds_load. That is about 10 dependent VALU, a VCC hazard and about 39 issued instructions per 4 symbols, against 3 VALU between the other table loads. After 4 decodes at most 44 of the 64 window bits are consumed, so the next first peek can come straight from the carried window, and the rebuild can run in the first load shadow.
+- verdict: **REJECT** — UPLOAD source passes -8.00% Z -3.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -8.14%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 57.4 | 62.5 | -8.14% | 2.72% | -3.3 |
+| UPLOAD Stage 2 | 55.0 | 59.8 | -8.02% | 2.70% | -3.2 |
+| UPLOAD Source passes | 31.9 | 34.7 | -8.00% | 2.87% | -3.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.6 | 29.8 | -7.51% | 2.83% | -2.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.5 | 27.8 | -8.32% | 2.61% | -3.5 |
+| UPLOAD Stage 1 | 1.7 | 1.9 | -9.95% | 3.80% | -2.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -8.87% | 3.52% | -2.8 |
+| VRAM Session | 56.3 | 55.7 | +1.06% | 0.84% | 1.2 |
+- lit-wincarry-v1 note: carries the 64-bit Literals window across output dwords, so the next lookup is issued early (inter-dword chain ~10 -> 3 VALU, 73 -> 75 instructions). Eval: UPLOAD noisy (unchanged ES +9%), VRAM span 0.993. 6-session confirmation: span 1.028 UPLOAD (se 3.9%) / 0.999 VRAM, session 1.001 / 1.008 -> REJECT (not faster, more instructions). The Literals inter-dword chain is not on the span tail.

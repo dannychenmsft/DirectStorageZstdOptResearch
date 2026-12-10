@@ -1449,3 +1449,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 ## exp-3-seqlencode-v1 - SKIPPED (duplicate)
 LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJECTED, Sequences +3-6% slower). Not measured; lesson stands: static table loads are cheap, ALU replacement loses.
 
+
+## exp-1-pfhdrwindow-v1 — ParseFrames: parse the frame header + first block header from one batched 7-dword fetch instead of the bit-buffer refill chain  [REJECT]
+
+- time 2026-12-09T22:39:06, explorer `exp-1`, class `dep-chain`, stage `stage0-count`, on best `f9b3a8b`
+- hypothesis: Every ParseFrames thread (Count Blocks in Stage 0, Collect Blocks in Stage 1, Plan) starts its frame with a chain of dependent source reads: FramesRefs -> InitWithSegment Skip dword -> magic refill -> descriptor/WD/dict/FCS refills -> separate hdrLo/hdrHi fetch, each a buffer_load + s_wait_loadcnt 0 (plus a descriptor s_load_b128 + kmcnt wait) = ~5-7 serial round trips per wave before the first block header is decoded. Stage 0 at small batches is dominated by this per-access first-touch latency (b32 UPLOAD 2.66 vs VRAM 2.21 ms). Collapsing the chain to FramesRefs + ONE batch of 7 independent loads should cut Stage 0 / Parse Frames time on both sources.
+- verdict: **REJECT** — UPLOAD source passes -0.83% Z -2.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.59%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 196.7 | 197.8 | -0.59% | 0.34% | -1.7 |
+| UPLOAD Stage 2 | 193.7 | 194.9 | -0.60% | 0.34% | -1.8 |
+| UPLOAD Source passes | 141.9 | 143.1 | -0.83% | 0.35% | -2.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 122.3 | 123.4 | -0.96% | 0.26% | -3.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.8 | 54.8 | +0.04% | 0.44% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.0 | 13.0 | -0.09% | 0.41% | -0.2 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.62% | 0.29% | 2.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.02% | 0.51% | 0.0 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -3.72% | 4.60% | -0.8 |
+| VRAM Session | 198.0 | 200.7 | -1.38% | 0.38% | -3.7 |

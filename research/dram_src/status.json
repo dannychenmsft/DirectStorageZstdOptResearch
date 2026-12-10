@@ -1,15 +1,13 @@
 {
- "iterations": 57,
+ "iterations": 58,
  "accepts": 17,
  "last": {
-  "id": "exp-4-seq-fseprobspre-v1",
+  "id": "exp-1-pfhdrwindow-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.23,
-  "upload_z": 0.47,
-  "time": "2026-12-09T22:32:59"
+  "upload_speedup_pct": -0.828,
+  "upload_z": -2.38,
+  "time": "2026-12-09T22:39:06"
  },
- "best_commit": "4feed5f",
- "queue": [
-  "exp-3-seqlencode-v1"
- ]
+ "best_commit": "f9b3a8b",
+ "queue": []
 }

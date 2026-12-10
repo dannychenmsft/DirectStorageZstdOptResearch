@@ -1468,3 +1468,22 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.02% | 0.51% | 0.0 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -3.72% | 4.60% | -0.8 |
 | VRAM Session | 198.0 | 200.7 | -1.38% | 0.38% | -3.7 |
+
+## exp-2-lit-rankexpand-v1 — Literals Huffman table expand: rank count + direct symbol index instead of 4 sequential LDS binary searches per state pair  [REJECT]
+
+- time 2026-12-09T22:44:55, explorer `exp-2`, class `instr-reduction`, stage `decompress-literals`, on best `74d6457`
+- hypothesis: The table-build Expand loop (1024 pairs / 128 threads = 8 iterations per thread at bitsMax 11) runs 4 sequential zstdgpu_BinarySearchLds per state pair (8+8 steps over GS_CodeAndSymbol, 4+4 over GS_RankIndex), each step a ds_load followed by s_wait_dscnt 0: ~25 dependent LDS round trips and ~250 instructions per pair. Because codes of rank r occupy states from RankIndex[r] (non-decreasing in r) and their symbols are consecutive in CodeAndSymbol from RankCountPrefix[r] in state order, rank = count of r in [1,bitsMax] with RankIndex[r] <= state (11 compares against values hoisted once per thread) and codeIndex = RankCountPrefix[rank] + ((state - RankIndex[rank]) >> rank).
+- verdict: **REJECT** — UPLOAD source passes -0.52% Z -1.7 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.38%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 199.3 | 200.0 | -0.38% | 0.23% | -1.6 |
+| UPLOAD Stage 2 | 196.3 | 197.0 | -0.37% | 0.23% | -1.6 |
+| UPLOAD Source passes | 144.0 | 144.7 | -0.52% | 0.31% | -1.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 124.0 | 124.9 | -0.71% | 0.31% | -2.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.3 | 55.3 | -0.00% | 0.19% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.2 | +0.20% | 0.36% | 0.5 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.06% | 0.44% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.09% | 0.62% | -0.1 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.1 | +3.49% | 4.58% | 0.7 |
+| VRAM Session | 196.1 | 197.1 | -0.53% | 0.81% | -0.6 |

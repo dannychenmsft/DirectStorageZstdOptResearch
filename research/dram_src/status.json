@@ -1,13 +1,15 @@
 {
- "iterations": 58,
+ "iterations": 59,
  "accepts": 17,
  "last": {
-  "id": "exp-1-pfhdrwindow-v1",
+  "id": "exp-2-lit-rankexpand-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.828,
-  "upload_z": -2.38,
-  "time": "2026-12-09T22:39:06"
+  "upload_speedup_pct": -0.519,
+  "upload_z": -1.68,
+  "time": "2026-12-09T22:44:55"
  },
- "best_commit": "f9b3a8b",
- "queue": []
+ "best_commit": "74d6457",
+ "queue": [
+  "exp-4-exseq-match8-v1"
+ ]
 }

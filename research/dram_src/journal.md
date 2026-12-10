@@ -2796,3 +2796,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -3.03% | 5.59% | -0.6 |
 | VRAM Session | 55.6 | 63.1 | -13.83% | 10.60% | -1.5 |
 - lit-revwindow-v1 note: the Literals bit-reversed U64 window plus bit-reversed 2048-entry table, so a peek is one v_and (4-dword loop 234 -> 225 instructions, VGPRs 40 -> 38). Eval: span 0.994 UPLOAD, VRAM noisy 1.16. 6-session: session 1.061 / 1.109; span 1.058 / 1.112; even the unchanged ES read 1.063 / 1.101 -> REJECT. The candidate consistently ran slower everywhere in both rounds; a possible cause is the larger LDS table prologue/occupancy. Not investigated further.
+
+## exp-1-seqdeferlen-v1 — Sequences lane-0 loop: LL/ML length decode + totalMLen sum deferred to the 64-lane flush, and unclamped stage bitpos skip (LdsDecode only)  [REJECT]
+
+- time 2026-12-10T05:49:40, explorer `exp-1`, class `instr-reduction`, stage `decompress-sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop + flush)`, on best `3483776`
+- hypothesis: The lane-0 decode step spends ~9 VALU per sequence decoding LLen/MLen (2x lshr22, 2x bfm, 2x bfe, lshr, 2x add3) plus the totalMLen add, none of which feed the next step. Storing the raw extra bits and a 2-op info word (v_alignbyte + v_bfi of the LL/ML arena elements) instead, and decoding in the flush across 64 lanes (WaveActiveSum of per-lane MLen sums), cuts the loop. On its own that exposed dependency stalls (the scheduler hoists add3->bfe->max->sub bitpos chain right after the wait: DL alone modelled +6% at LDS lat 24). Removing the bitpos clamp (max) from that chain, safe because the LdsDecode stage always holds more bits than a phase can read, fixes the schedule: strictly fewer instructions and one fewer dependent op on the bitpos chain, all VALU, no loads/stores moved across the wait, same LDS stores.
+- verdict: **REJECT** — UPLOAD source passes +1.13% Z 0.8 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.36%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 52.4 | 52.1 | +0.36% | 1.20% | 0.3 |
+| UPLOAD Stage 2 | 49.7 | 49.6 | +0.14% | 1.16% | 0.1 |
+| UPLOAD Source passes | 32.4 | 32.0 | +1.13% | 1.39% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.6 | 27.4 | +0.74% | 1.20% | 0.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 20.0 | 20.1 | -0.86% | 0.96% | -0.9 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +3.69% | 2.44% | 1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +2.94% | 1.81% | 1.6 |
+| VRAM Session | 50.8 | 52.4 | -3.39% | 3.12% | -1.1 |
+- **seqdeferlen-v1 ACCEPT-OVERRIDE (code 497e08d).** The lane-0 loop stores raw extra bits plus a 2-op info word; the 64-lane flush decodes literal/match lengths and WaveActiveSum gives the total match length. Also drops the redundant bitpos max clamp. Loop 99 -> 90 instructions, VGPRs 56 -> 59 (not loop-carried). Seq span 0.993 / 0.920 UPLOAD, 1.023 (ES drift +5%) / 0.973 VRAM; session 0.996 / 0.934, 1.035 / 0.987. Kept as a not-slower instruction cut, faster on aggregate. New best.

@@ -1,16 +1,15 @@
 {
- "iterations": 128,
+ "iterations": 129,
  "accepts": 39,
  "last": {
-  "id": "exp-3-lit-revwindow-v1",
+  "id": "exp-1-seqdeferlen-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.124,
-  "upload_z": -0.03,
-  "time": "2026-12-10T05:45:44"
+  "upload_speedup_pct": 1.127,
+  "upload_z": 0.8,
+  "time": "2026-12-10T05:49:40"
  },
- "best_commit": "a84c021",
+ "best_commit": "3483776",
  "queue": [
-  "exp-1-seqdeferlen-v1",
   "exp-2-earlyes-v1"
  ]
 }

@@ -1252,3 +1252,22 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 
 b128 session gap +3.2% -> +2.6%. Residual: b32 dominated by Sequences (+8 ms), b128/b512 by Literals (+2.6 / +1.5 ms).
 exp-4 VRAM staging-copy for literals: dropped as redundant with rolling warm (no measurement).
+
+## exp-1-litwarmwave-v3 — Literals rolling warm tuning (axis: round size): 16-line (2 KB) warm rounds instead of 32, same 8-line lead trigger  [ACCEPT]
+
+- time 2026-12-09T21:56:16, explorer `exp-1`, class `warm`, stage `literals`, on best `c900c1f`
+- hypothesis: Literals is the most source-bandwidth-hungry pass (UPLOAD/VRAM 1.17 at b128, 1.19 at b512, while Sequences is ~1.01), so the residual gap is link queueing: by Little's law, queueing latency grows with outstanding bytes. 32-line rounds keep up to 40 lines per stream in flight or warmed ahead and make a 4 KB/stream burst at kernel start, so far lines of one stream delay the near lines of others. 16-line rounds halve the startup burst and the peak in-flight lines per stream (max lead 24 instead of 40 lines) and keep the minimum lead at 8 lines, which is closer to earliest-deadline-first ordering across streams. It also shortens warm-to-use time, giving less exposure to eviction by output traffic.
+- verdict: **ACCEPT** — UPLOAD source passes +1.36% Z 3.4 (session +0.98%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 205.0 | 203.0 | +0.98% | 0.44% | 2.2 |
+| UPLOAD Stage 2 | 202.0 | 200.0 | +1.01% | 0.44% | 2.3 |
+| UPLOAD Source passes | 149.5 | 147.5 | +1.36% | 0.40% | 3.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 124.8 | 123.6 | +1.02% | 0.38% | 2.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.5 | 55.5 | -0.00% | 0.65% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 18.2 | 17.2 | +5.97% | 0.21% | 26.9 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.18% | 0.46% | 0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.14% | 0.63% | -0.2 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -4.65% | 4.79% | -1.0 |
+| VRAM Session | 202.2 | 198.7 | +1.68% | 1.46% | 1.1 |

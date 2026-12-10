@@ -1,13 +1,13 @@
 {
- "iterations": 47,
- "accepts": 14,
+ "iterations": 48,
+ "accepts": 15,
  "last": {
-  "id": "exp-1-litwarmwave-v2",
+  "id": "exp-1-litwarmwave-v3",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 2.552,
-  "upload_z": 6.96,
-  "time": "2026-12-09T21:50:26"
+  "upload_speedup_pct": 1.355,
+  "upload_z": 3.36,
+  "time": "2026-12-09T21:56:16"
  },
- "best_commit": "83df5ca",
+ "best_commit": "3d941db",
  "queue": []
 }

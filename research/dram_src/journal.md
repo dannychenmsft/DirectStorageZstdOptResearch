@@ -110,3 +110,43 @@ the ideas themselves, and the exp-1 note that "L2 does not retain UPLOAD reads" 
 ideas (warming, register prefetch, LDS staging) are open again for the arena kernel. See the brief's
 CORRECTION section for its structure and ISA: one lane per stream, 8 streams per wave32, 24 idle lanes,
 VMEM table and bitstream loads on the in-order loadcnt.
+
+## exp-1-arenawarm64-v1 — FSE-arena seq kernel: each wave touches every 64 B line of its streams' sequence bitstreams in one wide VMEM burst in the prologue  [ACCEPT]
+
+- time 2026-12-09T18:46:59, explorer `exp-1`, class `warm`, stage `sequences`, on best `92b54fc`
+- hypothesis: Decode-loop refills (Backward_BitBuffer_V0, 32-bit demand loads) each pay a PCIe round trip under UPLOAD when their 64 B line is not cached. If L2 retains UPLOAD-heap lines, warming every line of the group's bitstreams up front (once, in parallel, before the FSE table build) turns those serial misses, plus InitWithSegment's first load, into L2 hits. Also the clean test of whether L2 retains UPLOAD reads on the kernel that actually runs.
+- verdict: **ACCEPT** — UPLOAD +19.20% Z 24.5
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 820.8 | 688.4 | +19.20% | 0.66% | 24.5 |
+| UPLOAD Stage 2 | 778.3 | 646.3 | +20.39% | 0.66% | 25.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 347.7 | 217.7 | +59.67% | 0.51% | 72.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 323.4 | 322.3 | +0.29% | 0.91% | 0.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 71.0 | 70.8 | +0.25% | 1.21% | 0.2 |
+| UPLOAD Stage 1 | 22.4 | 22.2 | +0.93% | 1.38% | 0.7 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.4 | 15.5 | -0.33% | 0.70% | -0.5 |
+| UPLOAD Stage 0 | 15.3 | 15.2 | +0.64% | 0.60% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.7 | 9.7 | +0.46% | 0.59% | 0.8 |
+| UPLOAD Stage 0 :: Parse Frames | 4.6 | 4.4 | +3.21% | 2.11% | 1.5 |
+| UPLOAD Stage 1 :: Parse Frames | 4.2 | 4.1 | +2.70% | 6.21% | 0.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.20% | 0.33% | 0.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | +0.18% | 1.06% | 0.2 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.1 | 1.0 | +1.13% | 0.40% | 2.8 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.24% | 0.86% | 0.3 |
+| VRAM Session | 760.7 | 679.6 | +11.89% | 1.16% | 9.2 |
+
+**Evaluator note (exp-1-arenawarm64-v1, ACCEPT, new best 7daf57d):** **L2 DOES retain UPLOAD-heap reads.**
+Warming every 64 B line of each wave's stream segments in one parallel burst in the arena-kernel prologue
+cut UPLOAD Decompress Sequences from 347.7 to 217.7 ms (-37%), and VRAM Sequences from 302.6 to 223.9 ms
+(-26%). The VRAM sequence walk was also bound by serial miss latency. UPLOAD Sequences is now level with
+VRAM (217.7 vs 223.9 ms), so the sequences DRAM penalty is gone. I reviewed the patch: all warm reads stay
+within each stream's segment, and the keep-alive (`size>>30`) is never true.
+
+Remaining UPLOAD−VRAM gap, by pass: Decompress Literals about 71 vs 54 ms, Huffman Weights 15.5 vs 14.8,
+and the parse passes about +2.4 ms. Next obvious levers:
+- the same warm-burst technique in the fused literals kernel, before the Huffman table init, so the
+  latency overlaps the init;
+- warming in the parse and Huffman-weights passes;
+- a cheaper or better-overlapped warm in sequences;
+- further sequence-loop latency cuts (now L2-hit latency) via LDS staging or prefetch.

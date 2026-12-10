@@ -1,13 +1,13 @@
 {
- "iterations": 3,
- "accepts": 0,
+ "iterations": 4,
+ "accepts": 1,
  "last": {
-  "id": "exp-4-seqlds-ring8k-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -0.062,
-  "upload_z": -0.1,
-  "time": "2026-12-09T18:34:11"
+  "id": "exp-1-arenawarm64-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 19.196,
+  "upload_z": 24.52,
+  "time": "2026-12-09T18:46:59"
  },
- "best_commit": "7d16724",
+ "best_commit": "7daf57d",
  "queue": []
 }

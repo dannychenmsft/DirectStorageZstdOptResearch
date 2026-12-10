@@ -1407,3 +1407,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.02% | 0.38% | 0.0 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +5.63% | 4.83% | 1.1 |
 | VRAM Session | 198.2 | 197.0 | +0.57% | 0.44% | 1.3 |
+
+## exp-2-hufw-tg1-v1 — Decompress Huffman Weights: 1 stream per threadgroup on PC (TgSizeX 8 -> 1, matching Xbox Scarlett), so the walk is scalarized  [REJECT]
+
+- time 2026-12-09T22:31:05, explorer `exp-2`, class `dep-chain`, stage `huffman-weights`, on best `d542a91`
+- hypothesis: Dependent source round trips per FSE weight description, from the baseline TG=8 ISA: (0) VRAM: hufRef global_load_b64 + fseInfos, then wait. (1) SOURCE: last dword + next dword (offset -4), issued together, then wait. (2) CONDITIONAL SOURCE: if state0's read consumes the refill (the last dword has fewer than accuracyLog valid bits, >=25% of streams), the next dword is reloaded and the preheader s_wait_loadcnt 0 waits on it before the loop's first table loads; with 8 lockstep lanes most waves pay it. (3) LOOP: about 1 refill per 2.7 iterations per lane, so with 8 lanes nearly every iteration issues a source global_load ahead of the 2 table loads. In-order loadcnt waits them together, so each iteration costs max(source, table) for the SLOWEST of 8 lanes on 8 different pages/lines. Streams are < 128 B (<= 33 dwords), PCB already warms the block-start lines, and firstdw-v1 (line pre-touch) was neutral. The remaining +10-14% UPLOAD gap is a constant ~3 us/batch at b32/b128/b512, i.e. latency, not throughput. So it is per-access source latency (an L2 hit on a system-memory line, plus UTCL1/page translation of 4 KB system pages vs VRAM big fragments), amplified by 8-lane lockstep. With TG=1 each wave owns one stream: no lockstep max-of-8, one page per wave, and the compiler scalarizes the walk (s_load via the scalar cache, SALU), which shortens every dependent step.
+- verdict: **REJECT** — UPLOAD source passes +0.67% Z 1.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.64%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 199.5 | 198.2 | +0.64% | 0.45% | 1.4 |
+| UPLOAD Stage 2 | 196.5 | 195.2 | +0.63% | 0.46% | 1.4 |
+| UPLOAD Source passes | 144.1 | 143.2 | +0.67% | 0.62% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 124.4 | 123.8 | +0.51% | 0.68% | 0.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.3 | 55.0 | +0.53% | 0.16% | 3.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.2 | 13.2 | +0.32% | 0.33% | 1.0 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.60% | 0.56% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.20% | 0.82% | 0.2 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +8.50% | 4.96% | 1.6 |
+| VRAM Session | 197.0 | 197.5 | -0.26% | 0.51% | -0.5 |

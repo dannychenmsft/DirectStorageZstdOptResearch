@@ -28,3 +28,4 @@ exp-4-hufw-dualfetch-v1,dep-chain,huffman-weights,ACCEPT,1.0
 exp-4-pcb-fsewin-v1,dep-chain,parse-compressed-blocks,REJECT,2.707
 exp-1-litfetchswap-v1,dep-chain,literals,REJECT,-0.282
 exp-2-stage0-cbplanlb-v1,dep-chain,stage0-count,REJECT,-0.294
+exp-3-s0streamwarm-v1,stream-warm,stage0-count,REJECT,0.977

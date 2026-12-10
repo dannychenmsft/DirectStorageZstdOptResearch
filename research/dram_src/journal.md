@@ -849,3 +849,35 @@ GATE FAIL fuzz-whole: rc=1
 ### Evaluator note (litfetchswap-v1, cbplanlb-v1 rejects)
 - **Per-lane fetch-ahead only pays off in low-occupancy serial kernels** (Huffman Weights at about 1 lane per stream, the parse walks). In the multi-wave Literals decode it made the pass 12-13% slower on both sources. There, occupancy already hides the L2 latency of the single all-lane refill.
 - cbplanlb (Count Blocks fetches the lower bound during its walk): UPLOAD Stage 0 -3.4% at Z 2.4 (noisy), VRAM Stage 0 +2% slower. Net neutral, with VGPRs up to 71.
+
+## exp-3-s0streamwarm-v1 — Stage 0: new [Parse Frames :: Warm Source] dispatch, issued with no barrier right before Count Blocks inside its timestamp scope and only for a system-memory source. It streams the whole batch source through L2 (one load per 128 B line, frame-striped) while the serial block-header walk runs.  [REJECT]
+
+- time 2026-12-09T20:18:21, explorer `exp-3`, class `stream-warm`, stage `stage0-count`, on best `655cbd5`
+- hypothesis: Count Blocks is 6.26 ms UPLOAD vs 3.67 ms VRAM, about 23 vs 13.6 us per batch over 269 twelve-frame batches. Each thread walks 7.8 block headers per frame (24.8 for BC5) at one dependent cold PCIe round trip per hop. Gate-workload stats (lat_list, 188 MB, 3196 frames): 699 KB per batch on average (median 477 KB, max 2.95 MB), about 5460 lines of 128 B. The source must cross PCIe once anyway, since PCB, Huffman Weights, literal and arena warms all read it later. Moving that transfer into a bandwidth-bound burst that overlaps the latency-bound walk should cut Count Blocks to about max(T_warm, VRAM-like walk). Later source reads then become L2 hits, given evidenced cross-dispatch L2 retention (PCB warm helped HufW). Caveat: per batch, T_warm = 699 KB / BW, i.e. 14 us at 50 GB/s (Gen5 x16 link reported) but 28 us at 25 GB/s. So the Count Blocks win needs real BW above ~35 GB/s; below that, only the downstream L2 hits can pay for it.
+- verdict: **REJECT** — pass-level win (Stage 1 (us) +10.05% Z 10.9; Stage 1 :: Parse Compressed Blocks (us) +21.46% Z 19.8) but: UPLOAD Stage 0 (us) -22.08% Z -34.1
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 683.3 | 673.2 | +1.39% | 1.34% | 1.0 |
+| UPLOAD Stage 2 | 648.3 | 637.0 | +1.67% | 1.37% | 1.2 |
+| UPLOAD Source passes | 348.3 | 344.6 | +0.98% | 1.37% | 0.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 334.9 | 328.6 | +1.82% | 1.38% | 1.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 225.3 | 220.8 | +1.91% | 1.48% | 1.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.8 | 55.6 | +0.26% | 1.44% | 0.2 |
+| UPLOAD Stage 1 | 19.5 | 17.7 | +10.05% | 0.84% | 10.9 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.3 | 12.1 | +1.26% | 1.05% | 1.2 |
+| UPLOAD Stage 0 | 10.8 | 13.8 | -22.08% | 0.83% | -34.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.4 | 7.7 | +21.46% | 0.89% | 19.8 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.6 | +3.49% | 0.98% | 3.4 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.32% | 0.80% | 0.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.6 | +1.27% | 0.80% | 1.6 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.73% | 0.41% | 1.8 |
+| VRAM Session | 666.1 | 667.2 | -0.17% | 0.04% | -4.3 |
+
+### Evaluator note (exp-3-s0streamwarm-v1: bulk L2 stream warm before Count Blocks, rejected on the guard)
+- Streaming the batch's whole source (avg 699 KB, max 2.95 MB per batch) one load per 128 B line:
+  - UPLOAD Parse Compressed Blocks 9.4 -> 7.7 ms (VRAM parity); Stage 1 -1.8 ms.
+  - Stage 0 +3.0 ms: the Count Blocks hops queue behind the bulk loads. About 11 us per batch.
+- **Lines streamed into L2 survive into Stage 1.** The remaining Parse Compressed Blocks gap was pure first-touch latency.
+- v2: move the stream off Count Blocks' critical path (after Count Blocks, with no barrier).
+- exp-2's estimate: Count Blocks critical chain ~13 dependent reads per batch, 1.8 us/hop UPLOAD vs 1.0 us VRAM.

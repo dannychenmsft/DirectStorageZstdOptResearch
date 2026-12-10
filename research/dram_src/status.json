@@ -1,15 +1,13 @@
 {
- "iterations": 29,
+ "iterations": 30,
  "accepts": 8,
  "last": {
-  "id": "exp-2-stage0-cbplanlb-v1",
+  "id": "exp-3-s0streamwarm-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.294,
-  "upload_z": -0.09,
-  "time": "2026-12-09T20:15:59"
+  "upload_speedup_pct": 0.977,
+  "upload_z": 0.71,
+  "time": "2026-12-09T20:18:21"
  },
- "best_commit": "a28c03a",
- "queue": [
-  "exp-3-s0streamwarm-v1"
- ]
+ "best_commit": "655cbd5",
+ "queue": []
 }

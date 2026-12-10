@@ -1,13 +1,13 @@
 {
- "iterations": 60,
+ "iterations": 61,
  "accepts": 17,
  "last": {
-  "id": "exp-4-exseq-match8-v1",
+  "id": "exp-1-seqflushpair-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -2.256,
-  "upload_z": -2.55,
-  "time": "2026-12-09T22:46:58"
+  "upload_speedup_pct": 1.032,
+  "upload_z": 0.54,
+  "time": "2026-12-09T22:49:43"
  },
- "best_commit": "b6869d4",
+ "best_commit": "922d80d",
  "queue": []
 }

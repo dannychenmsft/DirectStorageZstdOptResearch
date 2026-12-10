@@ -1506,3 +1506,22 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -1.56% | 0.68% | -2.3 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -5.10% | 5.07% | -1.1 |
 | VRAM Session | 199.4 | 203.8 | -2.15% | 2.01% | -1.1 |
+
+## exp-1-seqflushpair-v1 — Paired-stream flush: on wave64 with 32-seq caches each half-wave flushes its own stream (8 flush rounds per batch instead of 16)  [REJECT]
+
+- time 2026-12-09T22:49:43, explorer `exp-1`, class `instr`, stage `sequences-arena (DecompressSequences_MultiStream_4_LdsOutCache_32, output flush)`, on best `922d80d`
+- hypothesis: The arena sequences kernel compiles as wave64 (TG 128 -> 2 waves, 16 streams/wave). The cooperative LDS->UAV flush after each 32-sequence batch iterates streams one at a time with all 64 lanes, but a stream holds at most 32 cached sequences, so every round runs with half the wave masked off. 16 serial rounds per batch each pay 2 readlanes, an LDS load round trip (s_wait_dscnt), a K$ wait and loop/exec-mask overhead, all at low occupancy (b128 ~2 waves/CU-group active) where this latency is exposed and applies to both sources.
+- verdict: **REJECT** — UPLOAD source passes +1.03% Z 0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.34%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 209.0 | 205.5 | +1.34% | 1.82% | 0.7 |
+| UPLOAD Stage 2 | 205.7 | 202.5 | +1.28% | 1.81% | 0.7 |
+| UPLOAD Source passes | 151.2 | 149.2 | +1.03% | 1.89% | 0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 130.2 | 129.1 | +0.54% | 1.81% | 0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 57.7 | 56.3 | +2.12% | 1.81% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.9 | 13.4 | +3.45% | 2.21% | 1.5 |
+| UPLOAD Stage 1 | 2.1 | 2.1 | +2.82% | 1.63% | 1.7 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +2.85% | 1.53% | 1.8 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | +0.05% | 5.67% | 0.0 |
+| VRAM Session | 196.2 | 199.4 | -1.59% | 0.68% | -2.4 |

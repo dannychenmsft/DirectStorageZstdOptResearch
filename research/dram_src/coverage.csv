@@ -59,3 +59,4 @@ exp-4-seq-fseprobspre-v1,dep-chain,sequences-arena,REJECT,0.23
 exp-1-pfhdrwindow-v1,dep-chain,stage0-count,REJECT,-0.828
 exp-2-lit-rankexpand-v1,instr-reduction,decompress-literals,REJECT,-0.519
 exp-4-exseq-match8-v1,latency,execute-sequences,REJECT,-2.256
+exp-1-seqflushpair-v1,instr,"sequences-arena (DecompressSequences_MultiStream_4_LdsOutCache_32, output flush)",REJECT,1.032

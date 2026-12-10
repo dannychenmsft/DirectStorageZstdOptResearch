@@ -499,3 +499,29 @@ GATE FAIL fuzz-whole: rc=1
 ### Evaluator note (exp-4-arena-seqwin64-v2, exp-1-hufwwarm-v1)
 - exp-4 v2 (LDS windows for the arena bitstreams): Sequences +7% slower on UPLOAD and +7.8% on VRAM. This is the fourth staging/window loss in a walker kernel. Sequences is level between sources, so it is closed for this objective.
 - exp-1 hufwwarm-v1: Huffman Weights 2x slower (15.6 -> 30.1 ms) on BOTH sources. Two extra line loads in a kernel that runs ~1 lane per stream add a serialized loadcnt wait on the critical path. Its Huffman description lines are already warmed by parsewarm-v1 (a5dace1), so they were redundant. Lesson: do not re-warm lines that an earlier pass already touched.
+
+## exp-3-parsewarm-v2 — ParseCompressedBlocks: peek the literals header up front, then warm the block-start lines and the sequences-section lines in one burst (one source round trip per block instead of two)  [REJECT]
+
+- time 2026-12-09T19:26:59, explorer `exp-3`, class `warm`, stage `parse-compressed-blocks`, on best `12e9ba9`
+- hypothesis: After v1 each block still pays two serial source round trips: burst A (block start), then burst B (sequences section). B could only be issued after the literals header was parsed from A, and it is waited on at once: loadcnt is in order, so the next Huffman-description refill waits for it. Only the literals-section size (bytes 0..4 of the block) is needed to locate the sequences section. The line holding those bytes is usually already in L2, because Parse Frames / Count Blocks read the 3-byte block header just before it.
+- verdict: **REJECT** — UPLOAD source passes +0.48% Z 1.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.33%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 695.5 | 693.1 | +0.33% | 0.66% | 0.5 |
+| UPLOAD Stage 2 | 653.0 | 650.7 | +0.35% | 0.67% | 0.5 |
+| UPLOAD Source passes | 360.9 | 359.2 | +0.48% | 0.48% | 1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 334.6 | 333.9 | +0.17% | 0.98% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 226.3 | 225.6 | +0.30% | 0.48% | 0.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.4 | 56.6 | -0.42% | 1.31% | -0.3 |
+| UPLOAD Stage 1 | 22.1 | 22.1 | -0.05% | 0.78% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.8 | 15.5 | +1.47% | 0.89% | 1.6 |
+| UPLOAD Stage 0 | 15.6 | 15.5 | +0.34% | 0.30% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.4 | 9.6 | -1.62% | 0.71% | -2.3 |
+| UPLOAD Stage 1 :: Parse Frames | 4.3 | 4.2 | +2.38% | 2.69% | 0.9 |
+| UPLOAD Stage 0 :: Plan Last Frame | 4.0 | 3.9 | +0.92% | 0.64% | 1.4 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.60% | 0.79% | 0.8 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.07% | 0.72% | -0.1 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.01% | 0.42% | 0.0 |
+| UPLOAD Stage 0 :: Parse Frames | 1.0 | 1.0 | -7.77% | 18.39% | -0.5 |
+| VRAM Session | 696.5 | 693.8 | +0.36% | 1.15% | 0.3 |

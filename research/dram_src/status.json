@@ -1,15 +1,13 @@
 {
- "iterations": 16,
+ "iterations": 17,
  "accepts": 4,
  "last": {
-  "id": "exp-1-hufwwarm-v1",
+  "id": "exp-3-parsewarm-v2",
   "verdict": "REJECT",
-  "upload_speedup_pct": -3.164,
-  "upload_z": -3.36,
-  "time": "2026-12-09T19:24:33"
+  "upload_speedup_pct": 0.477,
+  "upload_z": 0.98,
+  "time": "2026-12-09T19:26:59"
  },
- "best_commit": "12e9ba9",
- "queue": [
-  "exp-3-parsewarm-v2"
- ]
+ "best_commit": "7ff040c",
+ "queue": []
 }

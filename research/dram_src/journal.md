@@ -746,3 +746,27 @@ GATE FAIL fuzz-whole: rc=1
   - UpdateDispatchArgs: 1.84 / 1.67.
 - **The whole Stage 0 gap is the Count Blocks serial header walk.** In the unscoped best, its time leaks past its scope end, which is why it read only 1.1 / 0.7 ms.
 - exp-3 Stage 2 minor-pass survey: every source-reading minor pass is within 0.3 ms between sources except Huffman Weights (+0.4..1.2). Write Frame Resume State is +0.16 but does not read the source.
+
+## exp-4-hufw-dualfetch-v1 — DecompressHuffmanWeights: fetch both FSE states' table elements together and feed refills from a dword loaded one refill ahead, so each loop iteration pays 1 round trip instead of about 2-3  [ACCEPT]
+
+- time 2026-12-09T20:00:48, explorer `exp-4`, class `dep-chain`, stage `huffman-weights`, on best `337b5d4`
+- hypothesis: One thread per FSE-compressed HufW stream (< 128 B), so the pass is a serial latency chain and every waited VMEM load is an exposed round trip. Baseline ISA loop: fseElem0 load+wait, then refill0 source load+wait, then fseElem1 load (issued only after state0's update)+wait, then refill1 load+wait. That is 2 table trips + refill trips per 2 weights. Both states are known at the loop top, so both table loads can go out together. The refill address (lastByteOffset-4) never depends on the stream bits, so the refill dword can be loaded ahead. The init also serialized the last-dword load and the first refill. The pass is wait-sensitive (hufwwarm-v1 doubled it by ADDING waits), and this change REMOVES them.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: Decompress Huffman Weights (us) +28.30% Z 40.1; source passes +1.00% Z 2.0, session +0.49%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 679.2 | 675.7 | +0.49% | 0.51% | 1.0 |
+| UPLOAD Stage 2 | 644.5 | 641.0 | +0.53% | 0.52% | 1.0 |
+| UPLOAD Source passes | 348.2 | 344.7 | +1.00% | 0.49% | 2.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 331.0 | 331.1 | -0.04% | 0.60% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 222.0 | 222.4 | -0.20% | 0.53% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.8 | 55.7 | +0.13% | 0.70% | 0.2 |
+| UPLOAD Stage 1 | 19.3 | 19.4 | -0.16% | 0.48% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.6 | 12.1 | +28.30% | 0.55% | 40.1 |
+| UPLOAD Stage 0 | 10.6 | 10.7 | -0.13% | 0.31% | -0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.3 | 9.3 | -0.16% | 0.62% | -0.3 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.7 | +0.09% | 0.92% | 0.1 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -0.40% | 0.43% | -0.9 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.37% | 0.42% | -0.9 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.22% | 0.25% | -0.9 |
+| VRAM Session | 668.3 | 664.3 | +0.61% | 0.53% | 1.1 |

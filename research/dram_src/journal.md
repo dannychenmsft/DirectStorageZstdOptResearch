@@ -2999,3 +2999,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 43.5 | 44.1 | -1.39% | 2.08% | -0.7 |
 
 - hufw-wave-v1 note: Huffman Weights decoded by one 32-lane wave per stream (3 round trips instead of about 100-130 dependent ones). The gate passed, including fuzz. Session UPLOAD was 0.974 / 1.005 in eval + extension and 1.009 in the 6-session confirmation; VRAM was 1.014 and 0.999. Stage 1 was 1.042 / 1.005. Neutral -> **REJECT**: this isn't an instruction cut, it's a 12 KB structural patch with range clamps, and it shows no measurable benefit. The weights pass is off the critical path, or too small at rep b128.
+
+## exp-3-seqarenaslots-v2 — Session FSE arena: 128 slots (one group per 32 lanes) instead of a quarter of the block slots (96); v1 used 256  [REJECT]
+
+- time 2026-12-10T07:21:32, explorer `exp-3`, class `host-scheduling/arena-concurrency`, stage `Decompress Sequences (FSE-arena kernel)`, on best `4d7fe7c`
+- hypothesis: v1 (96 -> 256 slots) made Seq faster in every run (UPLOAD 0.93/0.93, VRAM 1.00/0.97) but ES slower (1.02 UPLOAD, 1.09 VRAM). Measured Seq 0.93 matches a processor-sharing makespan model with an issue cap of ~230-250 concurrent decode waves, where 256 slots is no better than 128: at C=250 r128=0.908 vs r288=0.917; at C=220 r128=0.931 vs r288=0.945 (C=inf: 0.905 vs 0.883). So half the slot growth keeps the Seq gain while cutting the extra arena allocation from +1.64 MB to +0.33 MB (stage-2 layout shift 5x smaller), the extra touched arena per batch from <=122 to <=32 slots, and the extra concurrent decode waves from up to +244 to +64 - whichever of these drove the ES regression shrinks ~4-5x.
+- verdict: **REJECT** — UPLOAD source passes +2.79% Z 1.2 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.20%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 46.6 | 46.6 | -0.20% | 2.58% | -0.1 |
+| UPLOAD Stage 2 | 44.1 | 43.9 | +0.08% | 2.69% | 0.0 |
+| UPLOAD Source passes | 28.5 | 27.7 | +2.79% | 2.36% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 24.0 | 22.9 | +4.45% | 2.71% | 1.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 18.1 | 18.9 | -4.59% | 3.02% | -1.6 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -5.22% | 1.44% | -3.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -5.07% | 1.46% | -3.6 |
+| VRAM Session | 46.2 | 45.7 | +0.95% | 5.14% | 0.2 |
+
+- seqarenaslots-v2 note: 128 slots (+0.33 MB) instead of v1's 256. Seq 0.957 / 0.942, ES 1.048 / 1.042, session 1.002 / 0.991 -> **REJECT** (neutral). Same shape as v1 at a quarter of the memory, so arena footprint is not the cause. The ES loss scales with the extra Seq concurrency: the Seq time saved by removing slot waits is spent in ES, which shares the GPU. Lesson: at b128, Seq-only concurrency increases move time from Seq into ES rather than removing it. Only per-wave work cuts (lane-0 op cuts) reach session.

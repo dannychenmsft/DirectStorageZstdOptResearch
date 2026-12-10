@@ -1,15 +1,13 @@
 {
- "iterations": 139,
+ "iterations": 140,
  "accepts": 40,
  "last": {
-  "id": "exp-2-hufw-wave-v1",
+  "id": "exp-3-seqarenaslots-v2",
   "verdict": "REJECT",
-  "upload_speedup_pct": 1.749,
-  "upload_z": 1.03,
-  "time": "2026-12-10T07:16:00"
+  "upload_speedup_pct": 2.792,
+  "upload_z": 1.15,
+  "time": "2026-12-10T07:21:32"
  },
- "best_commit": "51d62c7",
- "queue": [
-  "exp-3-seqarenaslots-v2"
- ]
+ "best_commit": "4d7fe7c",
+ "queue": []
 }

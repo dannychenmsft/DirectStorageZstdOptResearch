@@ -226,6 +226,14 @@
 #   endif
 #endif
 
+#ifndef ZSTDGPU_UNROLL
+#   ifdef __hlsl_dx_compiler
+#      define ZSTDGPU_UNROLL [unroll]
+#   else
+#      define ZSTDGPU_UNROLL
+#   endif
+#endif
+
 static const uint32_t kzstdgpu_MaxCount_ThreadGroupsPerDimensionLog2 = 15;
 
 static const uint32_t kzstdgpu_MaxCount_BlockSizeBits   = 17u;

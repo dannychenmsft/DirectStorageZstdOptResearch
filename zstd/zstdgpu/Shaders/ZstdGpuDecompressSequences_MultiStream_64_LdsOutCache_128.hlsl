@@ -14,6 +14,8 @@
  *
  * The variant accumulating M=128 sequences per sequences stream and processing N=`TgSizeX_DecompressSequences / 64` sequences streams
  * per TG of `TgSizeX_DecompressSequences` threads (some threads are inactive during decoding, and become active during memory writes).
+ * It decodes from LDS (`kzstdgpu_DecompressSequences_LdsDecode`): the group copies its FSE tables there, and each wave
+ * stages its stream's bitstream there one decode phase at a time, so the decode loop issues no memory loads.
  *
  * Copyright (c) Microsoft. All rights reserved.
  * This code is licensed under the MIT License (MIT).
@@ -28,4 +30,5 @@
 
 #define kzstdgpu_DecompressSequences_ThreadsPerStream 64
 #define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount 128
+#define kzstdgpu_DecompressSequences_LdsDecode 1
 #include "ZstdGpuDecompressSequences_MultiStream_LdsOutCache.hlsli"

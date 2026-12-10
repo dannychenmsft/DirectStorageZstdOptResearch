@@ -4288,11 +4288,23 @@ static void zstdgpu_ReadExtraBitsAndUpdateState(ZSTDGPU_PARAM_INOUT(zstdgpu_Back
 // the dword holding `bitpos` and the two below it, with one load issued next to the FSE table reads, so a sequence whose extra bits and
 // state bits fit in 64 bits is read with no refill checks and no further loads. A valid stream never consumes the bits
 // below its segment, so they are not masked off.
+//
+// With `kzstdgpu_DecompressSequences_LdsDecode`, windows are read from an LDS stage of the buffer's dwords instead
+// (`zstdgpu_Backward_SeqBitReader_Restage`), and `bitpos` counts from the buffer's bit `bitbase`.
+#ifndef kzstdgpu_DecompressSequences_LdsDecode
+#define kzstdgpu_DecompressSequences_LdsDecode 0
+#define kzstdgpu_DecompressSequences_LdsDecode_UNDEF 1
+#endif
+
 typedef struct zstdgpu_Backward_SeqBitReader
 {
     ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer;
 
     uint32_t bitpos;
+#if kzstdgpu_DecompressSequences_LdsDecode
+    uint32_t bitbase;
+    zstdgpu_lds_uintptr_t stage;
+#endif
 } zstdgpu_Backward_SeqBitReader;
 
 static inline void zstdgpu_Backward_SeqBitReader_InitWithSegment(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) outReader, ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment)
@@ -4307,13 +4319,48 @@ static inline void zstdgpu_Backward_SeqBitReader_InitWithSegment(ZSTDGPU_PARAM_I
 
     outReader.buffer = buffer;
     outReader.bitpos = (lastByteOffset << 3u) + (zstdgpu_FindFirstBitHiU32_Nonzero(lastDword) & 31u);
+#if kzstdgpu_DecompressSequences_LdsDecode
+    outReader.bitbase = 0u;
+    outReader.stage = 0;
+#endif
 }
 
 // The byte offset of the dword holding bit `bitpos`, the lowest dword the reader has started on.
 static inline uint32_t zstdgpu_Backward_SeqBitReader_LastByteOffset(ZSTDGPU_PARAM_IN(zstdgpu_Backward_SeqBitReader) reader)
 {
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // Only a corrupt stream reads below the buffer start (from a stage that starts there); it is then at bit 0.
+    const uint32_t bitpos = reader.bitpos + reader.bitbase;
+    return (bitpos >> 31u) != 0u ? 0u : (bitpos >> 5u) << 2u;
+#else
     return (reader.bitpos >> 5u) << 2u;
+#endif
 }
+
+#if kzstdgpu_DecompressSequences_LdsDecode
+// Moves the reader onto a stage of `stageDwCount` dwords, `stage[j]` holding the buffer's dword
+// `topDw + 1 + j - stageDwCount` (dword 0 where that is below the buffer), and returns `topDw`, the dword holding the
+// next bit: `bitpos` then counts from bit 64 of the stage. A window at `bitpos` reads stage dwords `bitpos >> 5` to
+// `(bitpos >> 5) + 2`, so it reads only the stage, as `bitpos` never goes below 0 (`zstdgpu_Backward_SeqBitReader_Skip`).
+// The reader may read `32 * (stageDwCount - 3)` bits from the stage before it reaches position 0.
+static inline uint32_t zstdgpu_Backward_SeqBitReader_Restage(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) reader, uint32_t stageDwCount)
+{
+    const uint32_t topDw = zstdgpu_Backward_SeqBitReader_LastByteOffset(reader) >> 2u;
+    const uint32_t bitpos = (topDw << 5u) + ((reader.bitpos + reader.bitbase) & 31u);
+    // Below the buffer start, the arithmetic wraps: the position is still `bitpos - 32 * (topDw + 3 - stageDwCount)`.
+    reader.bitbase = (topDw + 3u - stageDwCount) << 5u;
+    reader.bitpos = bitpos - reader.bitbase;
+    return topDw;
+}
+
+// The byte offset of the buffer's dword that `stage[j]` holds (see `zstdgpu_Backward_SeqBitReader_Restage`); dword 0
+// below the buffer start, so the load stays in bounds. No valid stream reads those: no segment starts within the
+// buffer's first 8 bytes.
+static inline uint32_t zstdgpu_Backward_SeqBitReader_StageSrcByteOffset(uint32_t topDw, uint32_t j, uint32_t stageDwCount)
+{
+    return (zstdgpu_MaxU32(topDw + 1u + j, stageDwCount) - stageDwCount) << 2u;
+}
+#endif
 
 // Consumes `bitcnt` bits; a corrupt stream asking for more bits than are left stops at the start of the buffer.
 static inline void zstdgpu_Backward_SeqBitReader_Skip(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) reader, uint32_t bitcnt)
@@ -4331,8 +4378,14 @@ typedef struct zstdgpu_Backward_SeqBitReader_WindowDwords
 // valid stream has no bits left (no segment starts within the buffer's first 8 bytes).
 static inline zstdgpu_Backward_SeqBitReader_WindowDwords zstdgpu_Backward_SeqBitReader_LoadWindowDwords(ZSTDGPU_PARAM_IN(zstdgpu_Backward_SeqBitReader) reader)
 {
-    const uint32_t byteOffset = zstdgpu_MaxU32(zstdgpu_Backward_SeqBitReader_LastByteOffset(reader), 8u) - 8u;
     zstdgpu_Backward_SeqBitReader_WindowDwords dwords;
+#if kzstdgpu_DecompressSequences_LdsDecode
+    const zstdgpu_lds_uintptr_t stageDw = reader.stage + (reader.bitpos >> 5u);
+    dwords.x = zstdgpu_LdsLoadU32(stageDw);
+    dwords.y = zstdgpu_LdsLoadU32(stageDw + 1u);
+    dwords.z = zstdgpu_LdsLoadU32(stageDw + 2u);
+#else
+    const uint32_t byteOffset = zstdgpu_MaxU32(zstdgpu_Backward_SeqBitReader_LastByteOffset(reader), 8u) - 8u;
 #ifdef __hlsl_dx_compiler
     const uint3 loaded = reader.buffer.Load3(byteOffset);
     dwords.x = loaded.x;
@@ -4343,6 +4396,7 @@ static inline zstdgpu_Backward_SeqBitReader_WindowDwords zstdgpu_Backward_SeqBit
     dwords.x = dwords3[0];
     dwords.y = dwords3[1];
     dwords.z = dwords3[2];
+#endif
 #endif
     return dwords;
 }
@@ -4841,12 +4895,14 @@ static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_I
 // Bank conflicts are avoided via index swizzling
 // With the FSE arena, the caches double as the FSE table build's LDS before decoding starts. The arena
 // adds no LDS of its own: at 12 KB per group, a single extra dword drops NVIDIA Ada from 7 to 6 resident groups.
+// With `kzstdgpu_DecompressSequences_LdsDecode`, the decode tables and bitstream stages of the streams follow the caches.
 #define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(base, size)      \
     ZSTDGPU_LDS_SIZE(size)                                              \
     ZSTDGPU_LDS_BASE(base)                                              \
     ZSTDGPU_LDS_REGION(LLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
     ZSTDGPU_LDS_REGION(MLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
-    ZSTDGPU_LDS_REGION(OffsCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount)
+    ZSTDGPU_LDS_REGION(OffsCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
+    ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_DECODE_REGIONS
 
 #ifndef kzstdgpu_DecompressSequences_LdsStoreCache_DwCount
 #define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount 64
@@ -4880,6 +4936,27 @@ static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = kzstdgpu_DecompressSe
 #ifndef kzstdgpu_DecompressSequences_WarmSrc
 #define kzstdgpu_DecompressSequences_WarmSrc 1
 #define kzstdgpu_DecompressSequences_WarmSrc_UNDEF 1
+#endif
+
+// With `kzstdgpu_DecompressSequences_LdsDecode` (see `zstdgpu_Backward_SeqBitReader`), the decode loop issues no memory
+// loads: the group copies its decode tables from the arena to LDS once, and each wave stages the bitstream bytes of its
+// stream's next decode phase in LDS, issued before the flush of the previous phase so that the flush covers the loads.
+#if kzstdgpu_DecompressSequences_LdsDecode
+#if !kzstdgpu_DecompressSequences_FseArena || kzstdgpu_DecompressSequences_ThreadsPerStream < 64 || kzstdgpu_DecompressSequences_LdsStoreCache_DwCount < 16
+#   error 'kzstdgpu_DecompressSequences_LdsDecode' needs the FSE arena, a wave per stream (64 threads per stream) and phases of at least 16 sequences
+#endif
+// A decode phase reads at most 27 bits of initial states and 86 bits per sequence: 3 stage dwords per cached sequence
+// cover it with the 3 dwords a window reads (see `zstdgpu_Backward_SeqBitReader_Restage`).
+static const uint32_t kzstdgpu_SeqStage_DwCount = 3u * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount;
+// The stage loads a lane issues ahead of the flush: all of the stage on wave64.
+static const uint32_t kzstdgpu_SeqStage_LoadsPerLane = kzstdgpu_SeqStage_DwCount / 64u;
+// The arena loads a thread of the group issues, all before its first LDS store, to copy the group's decode tables.
+static const uint32_t kzstdgpu_SeqTableCopy_LoadsPerThread = kzstdgpu_FseArena_StreamDwCount / kzstdgpu_DecompressSequences_ThreadsPerStream;
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_DECODE_REGIONS \
+    ZSTDGPU_LDS_REGION(SeqFseTables, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_FseArena_StreamDwCount) \
+    ZSTDGPU_LDS_REGION(SeqStage, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_SeqStage_DwCount)
+#else
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_DECODE_REGIONS
 #endif
 
 #include "zstdgpu_lds_decl_size.h"
@@ -5227,13 +5304,40 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 #endif
     AllMemoryBarrierWithGroupSync();
 
-    // Element `e` of the table a stream decodes with lives at `start + e`. Decoding overwrites the build
-    // items, so every thread reads its stream's owners before any thread starts decoding.
-    const uint32_t startLLen = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetLLen
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // The group copies its slot to LDS, in the slot's layout; on the GPU, each thread loads all of its dwords before it
+    // stores any. The barrier below orders the stores before decoding.
+    {
+        const uint32_t copyDwCount = streamsPerGroup * kzstdgpu_FseArena_StreamDwCount;
+        for (uint32_t copyBase = 0; copyBase < copyDwCount; copyBase += tgSize * kzstdgpu_SeqTableCopy_LoadsPerThread)
+        {
+            uint32_t tableDw[kzstdgpu_SeqTableCopy_LoadsPerThread];
+            ZSTDGPU_UNROLL for (uint32_t k = 0; k < kzstdgpu_SeqTableCopy_LoadsPerThread; ++k)
+            {
+                const uint32_t i = copyBase + threadId + k * tgSize;
+                tableDw[k] = i < copyDwCount ? srt.inoutFseArena[arenaSlotBase + i] : 0u;
+            }
+            ZSTDGPU_UNROLL for (uint32_t k = 0; k < kzstdgpu_SeqTableCopy_LoadsPerThread; ++k)
+            {
+                const uint32_t i = copyBase + threadId + k * tgSize;
+                if (i < copyDwCount)
+                    zstdgpu_LdsStoreU32(GS_SeqFseTables + i, tableDw[k]);
+            }
+        }
+    }
+    const uint32_t decodeTableBase = 0u;
+#else
+    const uint32_t decodeTableBase = arenaSlotBase;
+#endif
+
+    // Element `e` of the table a stream decodes with lives at `start + e` (from GS_SeqFseTables with
+    // `kzstdgpu_DecompressSequences_LdsDecode`). Decoding overwrites the build items, so every thread reads its
+    // stream's owners before any thread starts decoding.
+    const uint32_t startLLen = decodeTableBase + kzstdgpu_FseArena_StreamOffsetLLen
                              + zstdgpu_LdsLoadU32(buildOwner + seqStreamIdxInGroup) * kzstdgpu_FseArena_StreamDwCount;
-    const uint32_t startOffs = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetOffs
+    const uint32_t startOffs = decodeTableBase + kzstdgpu_FseArena_StreamOffsetOffs
                              + zstdgpu_LdsLoadU32(buildOwner + streamsPerGroup + seqStreamIdxInGroup) * kzstdgpu_FseArena_StreamDwCount;
-    const uint32_t startMLen = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetMLen
+    const uint32_t startMLen = decodeTableBase + kzstdgpu_FseArena_StreamOffsetMLen
                              + zstdgpu_LdsLoadU32(buildOwner + streamsPerGroup * 2u + seqStreamIdxInGroup) * kzstdgpu_FseArena_StreamDwCount;
     GroupMemoryBarrierWithGroupSync();
 #elif defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
@@ -5272,7 +5376,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 #if kzstdgpu_DecompressSequences_FseArena
     // Valid states are below the table size; masking keeps the reads of corrupt streams inside the group's slot.
     #define ZSTDGPU_FSE_TABLE_INDEX(start, state) ((start) + ((state) & (kzstdgpu_MaxCount_FseElems - 1u)))
+#if kzstdgpu_DecompressSequences_LdsDecode
+    #define ZSTDGPU_SEQ_TABLE_LOAD(index) zstdgpu_LdsLoadU32(GS_SeqFseTables + (index))
+#else
     #define ZSTDGPU_SEQ_TABLE_LOAD(index) srt.inoutFseArena[index]
+#endif
     #define ZSTDGPU_SEQ_TABLE_ELEM(tableElem, tableType) zstdgpu_SeqTableElem_FromArenaElem(tableElem, tableType)
 #else
     const uint32_t cmpBlockCnt = srt.inCounters[0].Blocks_CMP;
@@ -5282,6 +5390,36 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     #define ZSTDGPU_FSE_TABLE_INDEX(start, state) ((start) + (state))
     #define ZSTDGPU_SEQ_TABLE_LOAD(index) srt.inFseElems[index]
     #define ZSTDGPU_SEQ_TABLE_ELEM(tableElem, tableType) zstdgpu_SeqTableElem_FromFseElem(tableElem, tableType)
+#endif
+
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // Each stream is decoded from its stage, which the wave owning the stream fills (it has a stream per wave), with
+    // the topmost dword its decoding lane will read. Every lane moves onto a stage, so all their window reads stay in it.
+    ZSTDGPU_ASSERT(streamsPerWave == 1u);
+    ZSTDGPU_ASSERT(cacheDwordsPerStream == kzstdgpu_DecompressSequences_LdsStoreCache_DwCount);
+    const bool waveOwnsStream = waveStreamBase < waveStreamEnd;
+    bitBuffer.stage = GS_SeqStage + seqStreamIdxInGroup * kzstdgpu_SeqStage_DwCount;
+    uint32_t stageTopDw = WaveReadLaneAt(ZSTDGPU_BACKWARD_BITBUF(Restage)(bitBuffer, kzstdgpu_SeqStage_DwCount), 0);
+    uint32_t stageDw[kzstdgpu_SeqStage_LoadsPerLane];
+    #define ZSTDGPU_SEQ_STAGE_ISSUE()                                                                                   \
+        ZSTDGPU_UNROLL for (uint32_t k = 0; k < kzstdgpu_SeqStage_LoadsPerLane; ++k)                                   \
+            stageDw[k] = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData,                                                \
+                zstdgpu_Backward_SeqBitReader_StageSrcByteOffset(stageTopDw, laneIdx + k * laneCnt, kzstdgpu_SeqStage_DwCount))
+    // The loads past `kzstdgpu_SeqStage_LoadsPerLane` per lane cover the stage on waves narrower than 64 lanes.
+    #define ZSTDGPU_SEQ_STAGE_COMMIT()                                                                                  \
+    {                                                                                                                   \
+        const zstdgpu_lds_uintptr_t waveStage = GS_SeqStage + waveStreamBase * kzstdgpu_SeqStage_DwCount;               \
+        ZSTDGPU_UNROLL for (uint32_t k = 0; k < kzstdgpu_SeqStage_LoadsPerLane; ++k)                                   \
+            zstdgpu_LdsStoreU32(waveStage + laneIdx + k * laneCnt, stageDw[k]);                                         \
+        for (uint32_t j = laneIdx + kzstdgpu_SeqStage_LoadsPerLane * laneCnt; j < kzstdgpu_SeqStage_DwCount; j += laneCnt) \
+            zstdgpu_LdsStoreU32(waveStage + j, zstdgpu_ByteOffsetLoadU32(srt.inCompressedData,                          \
+                zstdgpu_Backward_SeqBitReader_StageSrcByteOffset(stageTopDw, j, kzstdgpu_SeqStage_DwCount)));          \
+    }
+    ZSTDGPU_BRANCH if (waveOwnsStream)
+    {
+        ZSTDGPU_SEQ_STAGE_ISSUE();
+        ZSTDGPU_SEQ_STAGE_COMMIT();
+    }
 #endif
 
     {
@@ -5371,6 +5509,16 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             }
             seqIdx = seqIdxBatchEnd;
 
+#if kzstdgpu_DecompressSequences_LdsDecode
+            // The next phase's stage loads are issued ahead of the refill warm round's and stored after the flush, so
+            // the flush runs while they are in flight. Only lane 0 decodes, as the wave has a single stream.
+            const bool stageRound = WaveActiveAnyTrue(seqIdx < seqIdxEnd);
+            ZSTDGPU_BRANCH if (stageRound)
+            {
+                stageTopDw = WaveReadLaneAt(ZSTDGPU_BACKWARD_BITBUF(Restage)(bitBuffer, kzstdgpu_SeqStage_DwCount), 0);
+                ZSTDGPU_SEQ_STAGE_ISSUE();
+            }
+#endif
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
             // Refill warm round: once a stream still decoding is within one decode phase's lead (`cacheDwordsPerStream`
             // times `kzstdgpu_SeqRefillWarmMarginBytesPerSeq` bytes) of the end of its warmed lines, the whole wave
@@ -5428,6 +5576,10 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                     srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, dstSeqIdx + seqIdxToStore)] = zstdgpu_SeqPackDword1(mlen, offs);
                 }
             }
+#if kzstdgpu_DecompressSequences_LdsDecode
+            ZSTDGPU_BRANCH if (stageRound)
+                ZSTDGPU_SEQ_STAGE_COMMIT();
+#endif
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
             // The round's loads are consumed only now, so their round trip overlaps the flush.
             [unroll] for (uint32_t k = 0; k < kzstdgpu_SeqRefillWarmLinesPerLane; ++k)
@@ -5461,6 +5613,10 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     #undef ZSTDGPU_SEQ_TABLE_ELEM
     #undef ZSTDGPU_SEQ_TABLE_LOAD
     #undef ZSTDGPU_FSE_TABLE_INDEX
+#if kzstdgpu_DecompressSequences_LdsDecode
+    #undef ZSTDGPU_SEQ_STAGE_ISSUE
+    #undef ZSTDGPU_SEQ_STAGE_COMMIT
+#endif
     #undef ZSTDGPU_BACKWARD_BITBUF
     //ZSTDGPU_ASSERT(bitBuffer.hadlastrefill && bitBuffer.bitcnt == 0);
 }
@@ -5489,6 +5645,11 @@ ZSTDGPU_WARN_POP_MSVC()
 #ifdef kzstdgpu_DecompressSequences_WarmSrc_UNDEF
 #undef kzstdgpu_DecompressSequences_WarmSrc_UNDEF
 #undef kzstdgpu_DecompressSequences_WarmSrc
+#endif
+
+#ifdef kzstdgpu_DecompressSequences_LdsDecode_UNDEF
+#undef kzstdgpu_DecompressSequences_LdsDecode_UNDEF
+#undef kzstdgpu_DecompressSequences_LdsDecode
 #endif
 
 static void zstdgpu_ShaderEntry_FinaliseSequenceOffsets(ZSTDGPU_PARAM_INOUT(zstdgpu_FinaliseSequenceOffsets_SRT) srt, uint32_t threadId)

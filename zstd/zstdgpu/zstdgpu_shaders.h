@@ -4432,8 +4432,8 @@ static inline uint64_t zstdgpu_Backward_SeqBitReader_WindowFromDwords(ZSTDGPU_PA
                                                                       zstdgpu_Backward_SeqBitReader_WindowDwords dwords)
 {
     const uint32_t shift = reader.bitpos & 31u;
-    const uint32_t hi = (uint32_t)((((uint64_t)dwords.z << 32u) | dwords.y) >> shift);
-    const uint32_t lo = (uint32_t)((((uint64_t)dwords.y << 32u) | dwords.x) >> shift);
+    const uint32_t hi = (dwords.y >> shift) | ((dwords.z << 1u) << (shift ^ 31u));
+    const uint32_t lo = (dwords.x >> shift) | ((dwords.y << 1u) << (shift ^ 31u));
     return ((uint64_t)hi << 32u) | lo;
 }
 
@@ -4443,7 +4443,7 @@ static inline uint32_t zstdgpu_Backward_SeqBitReader_WindowBelowFromDwords(ZSTDG
                                                                            zstdgpu_Backward_SeqBitReader_WindowDwords dwords)
 {
 #if kzstdgpu_DecompressSequences_LdsDecode
-    return (uint32_t)((((uint64_t)dwords.x << 32u) | dwords.w) >> (reader.bitpos & 31u));
+    return (dwords.w >> (reader.bitpos & 31u)) | ((dwords.x << 1u) << ((reader.bitpos & 31u) ^ 31u));
 #else
     ZSTDGPU_UNUSED(reader);
     ZSTDGPU_UNUSED(dwords);
@@ -4518,8 +4518,8 @@ static inline zstdgpu_SeqTableElem zstdgpu_SeqTableElem_FromFseElem(uint32_t fse
 // baseline when the table is built, so decoding reads no static table: the extra bit count in bits 0-4 (an offset code
 // is clamped as in `zstdgpu_SeqTableElem_FromFseElem`), the element's bit count, the extra and state bit counts summed
 // (at most 28 + 9), in bits 6-11, the next-state base in bits 13-21 (it is below the table size, at most 512) and, for LL
-// and ML, the baseline less `(1 << extra bit count) - 1` (at most 68, and 0 only for LL code 0) in bits 24-31. Bits 5, 12
-// and 22-23 are clear, so the sum of a sequence's three elements holds the sum of their extra bit counts (at most
+// and ML, the baseline less `(1 << extra bit count) - 1` (at most 68, and 0 only for LL code 0) in bits 24-31, or, for
+// OF, the state bit mask, `(1 << state bit count) - 1`, in bits 23-31. Bits 5, 12 and 22 are clear, so the sum of a sequence's three elements holds the sum of their extra bit counts (at most
 // 28 + 16 + 16) in bits 0-5 and the sequence's bit count (at most 60 + 27) in bits 6-12, and bytes 0 and 3 hold all an
 // LL or ML element tells of its length (see `zstdgpu_SeqLengthsInfo`). Out-of-range symbols, in corrupt tables only, are
 // clamped to the last code.
@@ -4541,7 +4541,8 @@ static inline uint32_t zstdgpu_PackSeqArenaElem(uint32_t tableType, uint32_t sym
         stateBitcnt = 0u;
         nstate = 0u;
     }
-    return extraBitcnt | ((extraBitcnt + (stateBitcnt & 15u)) << 6u) | ((nstate & 0x1ffu) << 13u) | (baselineRest << 24u) | (baselineRest != 0u ? 0x80000000u : 0u);
+    const uint32_t stateMask = tableType == 1u ? (1u << (stateBitcnt & 15u)) - 1u : 0u;
+    return extraBitcnt | ((extraBitcnt + (stateBitcnt & 15u)) << 6u) | ((nstate & 0x1ffu) << 13u) | (baselineRest << 24u) | (baselineRest != 0u ? 0x80000000u : 0u) | (stateMask << 23u);
 }
 
 // The next-state base keeps the field above it: the decoder masks every state to the table before it reads the table
@@ -4674,15 +4675,19 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
 #if kzstdgpu_DecompressSequences_LdsDecode
     // A valid next-state base, `(x << state bit count) - table size`, has its low `state bit count` bits clear, so adding
     // the state bits inserts them: one bitfield insert, with a mask made from the element alone, rather than an extract
-    // and an add, on the serial path from one step's table reads to the next. Bounding each mask by 511, a no-op as a
-    // state bit count is at most 9 (see `zstdgpu_PackSeqArenaElem`), keeps the compiler from turning the masking of the
-    // state bits back into an extract.
-    const uint32_t restmaskOffs = zstdgpu_MinU32((1u << restbitcntOffs) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
-    const uint32_t restmaskMLen = zstdgpu_MinU32((1u << restbitcntMLen) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
-    const uint32_t restmaskLLen = zstdgpu_MinU32((1u << restbitcntLLen) - 1u, kzstdgpu_MaxCount_FseElems - 1u);
+    // and an add, on the serial path from one step's table reads to the next. The OF element holds its mask (see
+    // `zstdgpu_PackSeqArenaElem`), and its state bit count is the mask's bit count. An LL or ML mask is the mask of the
+    // element's bit count shifted right by its extra bit count, as their sum is at most 16 + 9: neither is a difference
+    // of the two counts and a mask of that, which the compiler turns back into an extract.
+    ZSTDGPU_UNUSED(restbitcntLLen);
+    const uint32_t restmaskOffs = elemOffs.packed >> 23u;
+    const uint32_t restmaskMLen = ((1u << ((elemMLen.packed >> 6u) & 31u)) - 1u) >> (elemMLen.packed & 31u);
+    const uint32_t restmaskLLen = ((1u << ((elemLLen.packed >> 6u) & 31u)) - 1u) >> (elemLLen.packed & 31u);
+    const uint32_t restbitcntOffsMask = zstdgpu_CountBitsU32(restmaskOffs);
+    ZSTDGPU_ASSERT(restbitcntOffsMask == restbitcntOffs);
     stateOffs = (restBits & restmaskOffs) | (elemOffs.nstate & ~restmaskOffs);
-    stateMLen = ((restBits >> restbitcntOffs) & restmaskMLen) | (elemMLen.nstate & ~restmaskMLen);
-    stateLLen = ((restBits >> (restbitcntOffs + restbitcntMLen)) & restmaskLLen) | (elemLLen.nstate & ~restmaskLLen);
+    stateMLen = ((restBits >> restbitcntOffsMask) & restmaskMLen) | (elemMLen.nstate & ~restmaskMLen);
+    stateLLen = ((restBits >> (restbitcntOffsMask + restbitcntMLen)) & restmaskLLen) | (elemLLen.nstate & ~restmaskLLen);
 #else
     const uint32_t restOffs = restBits & ((1u << restbitcntOffs) - 1u);
     const uint32_t restMLen = (restBits >> restbitcntOffs) & ((1u << restbitcntMLen) - 1u);
@@ -4712,11 +4717,11 @@ static uint32_t zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(ZSTDGPU_PA
                                                                       uint32_t llenIsNotZero)
 {
     ZSTDGPU_ASSERT(offset != 0u && offset < (1u << 29u) && llenIsNotZero <= 1u);
-    const uint32_t adjAtLeastBits = 0x0343d3f4u >> zstdgpu_MinU32((offset << 1u) | llenIsNotZero, 9u);
+    const uint32_t adjAtLeastBits = 0x3f43d3f4u >> zstdgpu_MinU32((offset << 1u) | llenIsNotZero, 9u);
     const uint32_t adjAtLeast2 = (uint32_t)((int32_t)(adjAtLeastBits << 31u) >> 31u);
     const uint32_t adjAtLeast3 = (uint32_t)((int32_t)(adjAtLeastBits << 23u) >> 31u);
     const uint32_t adjAtLeast4 = (uint32_t)((int32_t)(adjAtLeastBits << 15u) >> 31u);
-    const uint32_t isRep = (uint32_t)((int32_t)(offset - 4u) >> 31u);
+    const uint32_t isRep = (uint32_t)((int32_t)(adjAtLeastBits << 9u) >> 31u);
 
     const uint32_t repOffset12 = (offset2 & adjAtLeast2) | (offset1 & ~adjAtLeast2);
     const uint32_t repOffset34 = (zstdgpu_SubtractByteFromSeqOffset(offset1) & adjAtLeast4) | (offset3 & ~adjAtLeast4);

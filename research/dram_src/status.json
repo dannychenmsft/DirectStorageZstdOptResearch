@@ -1,15 +1,13 @@
 {
- "iterations": 113,
+ "iterations": 114,
  "accepts": 37,
  "last": {
-  "id": "exp-3-resumefold-v1",
+  "id": "exp-4-exseq-startbitmap-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.853,
-  "upload_z": -0.32,
-  "time": "2026-12-10T03:48:04"
+  "upload_speedup_pct": -1.039,
+  "upload_z": -0.48,
+  "time": "2026-12-10T03:49:43"
  },
- "best_commit": "47d4ce0",
- "queue": [
-  "exp-4-exseq-startbitmap-v1"
- ]
+ "best_commit": "bd618be",
+ "queue": []
 }

@@ -2524,3 +2524,20 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 | 1.8 | 1.8 | -1.27% | 5.00% | -0.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.85% | 4.18% | -0.2 |
 | VRAM Session | 57.7 | 55.1 | +4.66% | 1.78% | 2.5 |
+
+## exp-4-exseq-startbitmap-v1 — ExecuteSequences: LDS start-bit bitmap (32K positions) replaces tag window + ballot + DPP fallback; owner/bpermutes hoisted to loop top  [REJECT]
+
+- time 2026-12-10T03:49:43, explorer `exp-4`, class `compute`, stage `ExecuteSequences`, on best `bd618be`
+- hypothesis: The per-group metadata chain still has a v_cmp->VCC->s_mov ballot of LDS tags (s_wait_alu va_vcc + sa_sdst), a taken branch on the common path, and a 64-bit DPP WaveActiveBitOr fallback for windows past 1024 bytes (stats8: 15.5% of multi-sequence groups in batch-max frames still take it). A uniform start-bit bitmap gives the 64-bit start mask from three LDS dwords and two 64-bit shifts; the owner then depends only on (k, gs, window), so the three owner bpermutes can issue at the top of the iteration, in parallel with the group sizing (ballot/ctz/readlane) instead of after it.
+- verdict: **REJECT** — UPLOAD source passes -1.04% Z -0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.95%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 58.1 | 58.5 | -0.95% | 2.50% | -0.4 |
+| UPLOAD Stage 2 | 55.6 | 56.0 | -0.95% | 2.37% | -0.4 |
+| UPLOAD Source passes | 32.0 | 32.3 | -1.04% | 2.18% | -0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.5 | 27.7 | -0.94% | 1.67% | -0.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.1 | 26.2 | -0.87% | 3.00% | -0.3 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -0.89% | 5.39% | -0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.59% | 4.47% | -0.1 |
+| VRAM Session | 57.3 | 56.6 | +1.07% | 1.87% | 0.6 |

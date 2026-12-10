@@ -1,16 +1,15 @@
 {
- "iterations": 43,
- "accepts": 11,
+ "iterations": 44,
+ "accepts": 12,
  "last": {
-  "id": "exp-2-seq-refillwarm-v1",
+  "id": "exp-1-litwarmwave-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 3.606,
-  "upload_z": 4.65,
-  "time": "2026-12-09T21:29:44"
+  "upload_speedup_pct": 1.631,
+  "upload_z": 3.78,
+  "time": "2026-12-09T21:32:54"
  },
- "best_commit": "3e97809",
+ "best_commit": "a19db39",
  "queue": [
-  "exp-1-litwarmwave-v1",
   "exp-3-pcblitwarm-v1",
   "exp-4-litwarm-budget-v1"
  ]

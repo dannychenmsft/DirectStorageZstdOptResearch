@@ -1165,3 +1165,22 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.51% | 0.46% | -1.1 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -1.17% | 5.43% | -0.2 |
 | VRAM Session | 199.5 | 199.8 | -0.16% | 0.50% | -0.3 |
+
+## exp-1-litwarmwave-v1 — Literals: move the source warm into dedicated warm waves (threads 64-127) issued after the table init, decode-order backward line walk, so decoders never wait for the warm  [ACCEPT]
+
+- time 2026-12-09T21:32:54, explorer `exp-1`, class `warm`, stage `literals`, on best `80ebbc4`
+- hypothesis: At rep b128 all ~294 literal groups are resident at once; each wave issues the litwarm-v2 burst and then waits (in-order loadcnt) for ALL of it before its first decode fetch, so UPLOAD Literals ~= whole PCIe transfer window + decode (gap 0.26 ms/batch ~ moving 4-5 MB of literal bytes). Putting the warm on separate waves lets decoders start right after table init and overlap decode with the transfer.
+- verdict: **ACCEPT** — UPLOAD source passes +1.63% Z 3.8 (session +1.15%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 215.0 | 212.5 | +1.15% | 0.31% | 3.7 |
+| UPLOAD Stage 2 | 212.0 | 209.5 | +1.17% | 0.30% | 3.8 |
+| UPLOAD Source passes | 159.8 | 157.2 | +1.63% | 0.42% | 3.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 129.7 | 127.4 | +1.81% | 0.41% | 4.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.2 | 55.3 | -0.24% | 0.50% | -0.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 22.9 | 23.2 | -1.23% | 0.36% | -3.4 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.49% | 0.20% | 2.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.59% | 0.30% | 2.0 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +6.36% | 5.83% | 1.0 |
+| VRAM Session | 206.1 | 207.3 | -0.63% | 1.07% | -0.6 |

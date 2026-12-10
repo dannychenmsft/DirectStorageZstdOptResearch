@@ -1783,3 +1783,7 @@ ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7-
 | UPLOAD Stage 1 | 1.9 | 1.9 | +0.75% | 3.26% | 0.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +0.74% | 2.94% | 0.3 |
 | VRAM Session | 93.7 | 90.2 | +3.81% | 1.47% | 2.5 |
+
+### arena64-v1 cross-config check (prev = seqpendout-v1 build), ab.py 6x3, new/prev
+- rep b512: UPLOAD session 38.0->36.5 (0.963), VRAM 36.5->34.9 (0.958); Sequences -6.4%/-6.6%. b512 issue-bound risk did not materialise.
+- rep b32: UPLOAD 265.9->261.7 (0.984), VRAM 267.5->254.8 (0.954); Sequences -6.3%/-9.5%.

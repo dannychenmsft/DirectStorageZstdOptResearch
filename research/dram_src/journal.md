@@ -1388,3 +1388,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.07% | 0.58% | -0.1 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -4.30% | 7.43% | -0.6 |
 | VRAM Session | 200.6 | 202.0 | -0.66% | 0.58% | -1.1 |
+
+## exp-3-litwindow-v1 — Literals Huffman bit reader: 64-bit window funnel-built once per 4 decodes; each decode is peek + table + 64-bit shift (no per-decode refill/spare logic)  [ACCEPT]
+
+- time 2026-12-09T22:24:28, explorer `exp-3`, class `instr-reduction`, stage `decompress-literals`, on best `459c498`
+- hypothesis: At b128 the Literals pass runs about 1 wave per SIMD, so each lane's serial decode chain sets the pass time, not memory (litprefetch-v1 showed that hiding refill latency does not pay). In the baseline every decode runs the flattened refill test, about 6 cndmask plus 1 cmp, and the spare-bit bookkeeping: add, 2 lshr, or, 2 sub, 2 max, lshl. That is about 24 VALU per decode with about 12 dependent VALU plus 1 LDS on the critical path. Building a 64-bit window once per 4-decode group cuts the interior loop from about 130 to about 70 VALU per 4 literals. The per-decode chain becomes lshl_b64, lshr k, lshr 1, lshl_add, ds_load, lshr half, about 5 dependent VALU plus LDS. Because the shift uses the raw table entry (low 6 bits = bitcnt), there is no bfe on the chain. This speeds up both UPLOAD and VRAM; it is not a source-path change.
+- verdict: **ACCEPT** — UPLOAD source passes +2.17% Z 4.9 (session +1.72%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 200.1 | 196.8 | +1.72% | 0.32% | 5.3 |
+| UPLOAD Stage 2 | 197.2 | 193.8 | +1.75% | 0.33% | 5.3 |
+| UPLOAD Source passes | 145.3 | 142.2 | +2.17% | 0.43% | 4.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 122.7 | 122.7 | -0.01% | 0.53% | -0.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.8 | 54.5 | +0.55% | 0.14% | 3.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.0 | 13.0 | +22.77% | 0.24% | 77.7 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.03% | 0.32% | 0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.02% | 0.38% | 0.0 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +5.63% | 4.83% | 1.1 |
+| VRAM Session | 198.2 | 197.0 | +0.57% | 0.44% | 1.3 |

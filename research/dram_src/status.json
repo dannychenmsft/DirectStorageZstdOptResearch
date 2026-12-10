@@ -1,15 +1,13 @@
 {
- "iterations": 54,
- "accepts": 16,
+ "iterations": 55,
+ "accepts": 17,
  "last": {
-  "id": "exp-1-hufwfirstdw-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -0.783,
-  "upload_z": -0.85,
-  "time": "2026-12-09T22:22:35"
+  "id": "exp-3-litwindow-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 2.167,
+  "upload_z": 4.89,
+  "time": "2026-12-09T22:24:28"
  },
- "best_commit": "4748294",
- "queue": [
-  "exp-3-litwindow-v1"
- ]
+ "best_commit": "2b87a6b",
+ "queue": []
 }

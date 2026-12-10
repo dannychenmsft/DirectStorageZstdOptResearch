@@ -2850,3 +2850,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -6.42% | 5.64% | -1.2 |
 | VRAM Session | 48.7 | 48.4 | +0.60% | 1.51% | 0.4 |
 - **lit-quadbound-v1 ACCEPT-OVERRIDE (code 89d82a7).** The Literals quad-loop test is hoisted to dwordIdx < max(end,3)-3, computed once. 197 -> 193 instructions per quad iteration, 2 SALU dependency stalls removed, no resource change. UPLOAD read 1.021 with the unchanged ES drifting 1.027 (se 5%); VRAM span 0.997, session 0.994. A trivial, not-slower instruction cut. New best.
+
+## exp-4-exseq-cells128-v1 — ES groups of up to 128 match bytes: each lane copies two cells (bytes l and 64+l) per load round trip  [REJECT]
+
+- time 2026-12-10T06:08:31, explorer `exp-4`, class `stage`, stage `ExecuteSequences`, on best `4ba5e8e`
+- hypothesis: After srclink, ES is bound by one load round trip per group, and 1990 of 2420 groups per critical frame are cut by the 64-byte size limit (most 56-64 B). Copying up to 128 bytes per group (two cells per lane, both loads in one clause) cuts round trips per critical frame by about 37% (3093 to 1957) and groups by 43% (emulator).
+- verdict: **REJECT** — UPLOAD source passes -6.16% Z -3.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.41%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 50.1 | 51.3 | -2.41% | 1.48% | -1.7 |
+| UPLOAD Stage 2 | 47.6 | 48.6 | -2.09% | 1.48% | -1.4 |
+| UPLOAD Source passes | 30.6 | 32.6 | -6.16% | 1.66% | -3.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.0 | 27.6 | -5.68% | 1.62% | -3.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 19.5 | 18.7 | +4.10% | 1.29% | 3.0 |
+| UPLOAD Stage 1 | 1.7 | 1.9 | -7.28% | 2.32% | -3.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -6.26% | 1.87% | -3.6 |
+| VRAM Session | 47.9 | 47.7 | +0.26% | 2.23% | 0.1 |
+- exseq-cells128-v1 note: ES groups hold up to 128 match bytes (2 bytes per lane per round trip), and srclink becomes LDS pointer jumping over a 256-entry map. VGPRs 43 -> 56, LDS 7440 -> 8464 B. ES 0.961 UPLOAD / 0.929 VRAM, but the Lit+Seq span read 1.060 / 1.045 and session 1.025 / 0.997 -> REJECT on session. ES is pipelined with the next request's Lit/Seq, so ES resource growth (VGPRs) taxes the overlapped Seq. Lesson: judge ES changes on session, and keep ES VGPR/LDS growth small.

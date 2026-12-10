@@ -2325,3 +2325,4 @@ ES 27.6->27.3 (0.987, se 1.3%) UPLOAD, 26.8->26.6 (0.993, se 0.7%) VRAM; session
 ### seq-wave32-v1: REJECT (-5.4% Z-4.7). RDNA4 already skips idle wave64 halves for lane-0 chains; wave32 adds prologue cost + VGPR 57->77.
 ### seqfirst-v1: ACCEPT (host-only: Sequences dispatched before Literals, no barrier). Session 0.965/0.971/0.984 (UPLOAD x2, VRAM). Literals scope now reads ~0 (timestamps after Sequences) - judge on session.
 ### exseq-storepre-v1: ACCEPT-OVERRIDE. ES 0.973 UPLOAD / 0.958 VRAM; session 0.986 / 0.970; loop 599->589 instr, 107->97 waits. Gate rejected only because source metric excludes ES. Commit 2f44f3c.
+seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5%, Z 4.2), VRAM 0.918 (Z 1.0); b32 UPLOAD 1.038 (se 4.7%, noise), VRAM 0.986. Big-batch win confirms LDS-oversubscription launch-order mechanism.

@@ -743,6 +743,7 @@ typedef struct uint32_t4
 {
     uint32_t x, y, z, w;
 } uint32_t4;
+static inline void GroupMemoryBarrier(void) { }
 static inline void GroupMemoryBarrierWithGroupSync(void) { }
 static inline void DeviceMemoryBarrierWithGroupSync(void) { }
 static inline void AllMemoryBarrierWithGroupSync(void) { }

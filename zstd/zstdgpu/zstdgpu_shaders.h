@@ -6265,12 +6265,20 @@ static void zstdgpu_ExecuteSequencePair_FusedCopy(ZSTDGPU_RW_TYPED_BUFFER(uint32
 
 // Batch-relative output positions [0, count) that can carry a sequence-start tag in LDS (see zstdgpu_ExecuteSequences_Lit).
 static const uint32_t kzstdgpu_ExecuteSequences_SeqStartTagCount = 1024u;
+// Slots holding the output position of the batch the executing wave started, one per lane of a 64-lane store (see
+// zstdgpu_ExecuteSequences_Warm).
+static const uint32_t kzstdgpu_ExecuteSequences_WarmFrontCount = 64u;
+// Match source lines the warm wave touches per sequence (from the first).
+static const uint32_t kzstdgpu_ExecuteSequences_WarmMatchLines = 4u;
+// Log2 of the line size the warm wave touches.
+static const uint32_t kzstdgpu_ExecuteSequences_WarmLineShift = 7u;
 
 // LDS partitioning macro list for sequence execution.
 #define ZSTDGPU_EXECUTE_SEQUENCES_LDS(base, size)                                       \
     ZSTDGPU_LDS_SIZE(size)                                                              \
     ZSTDGPU_LDS_BASE(base)                                                              \
-    ZSTDGPU_LDS_REGION(SeqStartTags    , kzstdgpu_ExecuteSequences_SeqStartTagCount)
+    ZSTDGPU_LDS_REGION(SeqStartTags    , kzstdgpu_ExecuteSequences_SeqStartTagCount)   \
+    ZSTDGPU_LDS_REGION(WarmFront       , kzstdgpu_ExecuteSequences_WarmFrontCount)
 
 #include "zstdgpu_lds_decl_size.h"
 ZSTDGPU_EXECUTE_SEQUENCES_LDS(0, ExecuteSequences);
@@ -6308,7 +6316,8 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                                          uint32_t dstEnd,
                                          uint32_t seqIdx,
                                          uint32_t seqEnd,
-                                         ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_SeqStartTags)
+                                         ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_SeqStartTags,
+                                         ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_WarmFront)
 {
     ZSTDGPU_BRANCH if (seqIdx < seqEnd)
     {
@@ -6325,6 +6334,9 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
 
         ZSTDGPU_LOOP for (; seqIdx < seqEnd; seqIdx += laneCnt)
         {
+            // Publishes the batch start to the warm wave: every output byte below it is stored (see zstdgpu_ExecuteSequences_Warm).
+            zstdgpu_LdsStoreU32(GS_WarmFront + (laneIdx & (kzstdgpu_ExecuteSequences_WarmFrontCount - 1u)), dstOfs);
+
             const uint32_t nextIdx = zstdgpu_MinU32(seqIdx + laneCnt + laneIdx, lastSeqIdx);
             const uint32_t n0 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, nextIdx)];
             const uint32_t n1 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, nextIdx)];
@@ -6489,7 +6501,87 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
     zstdgpu_MemCpy_DstSrc(srt.inoutUnCompressedFramesData, dstOfs, litBuf, litOfs, litEnd - litOfs, dstEnd);
 }
 
-static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequences_SRT) srt, uint32_t groupId)
+/**
+ *  The warm wave (the group's second wave) walks the same 64-sequence batches as the executing wave and, once that wave
+ *  starts batch 'b - 1', touches the cache lines batch 'b' reads: its literals and its match sources. The executing wave
+ *  pays one dependent load round trip per group, and the lines of far match sources (most groups of the large frames
+ *  reach back over 16 KB, past what L2 keeps under the output traffic of all frames) and of first-touched literals are
+ *  L2 misses on that serial path. Its loads use the warm wave's own load counter, so the executing wave never waits on
+ *  them. Only output lines inside the frame's compressed-block range and wholly below the start of batch 'b - 2' are
+ *  touched: every store to them was issued before that start was published, at least a whole batch before the warm
+ *  wave saw batch 'b - 1' start (so none is still in flight), and no later store reaches them.
+ */
+static void zstdgpu_ExecuteSequences_Warm(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequences_SRT) srt,
+                                          ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) litBuf,
+                                          uint32_t litOfs,
+                                          uint32_t dstOfs,
+                                          uint32_t seqIdx,
+                                          uint32_t seqEnd,
+                                          uint32_t warmLo,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) warmPrev,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) warmSafe,
+                                          ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_WarmFront)
+{
+    const uint32_t laneCnt = WaveGetLaneCount();
+    const uint32_t laneIdx = WaveGetLaneIndex();
+    // First output line wholly inside the frame's compressed blocks (earlier lines may hold another frame's bytes).
+    const uint32_t loLine = (warmLo >> kzstdgpu_ExecuteSequences_WarmLineShift) + ((warmLo & ((1u << kzstdgpu_ExecuteSequences_WarmLineShift) - 1u)) != 0u ? 1u : 0u);
+
+    ZSTDGPU_LOOP for (; seqIdx < seqEnd; seqIdx += laneCnt)
+    {
+        const bool inBatch = seqIdx + laneIdx < seqEnd;
+        const uint32_t recIdx = zstdgpu_MinU32(seqIdx + laneIdx, seqEnd - 1u);
+        const uint32_t d0 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, recIdx)];
+        const uint32_t d1 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, recIdx)];
+        const uint32_t llen = inBatch ? zstdgpu_SeqUnpackLLen(d0) : 0u;
+        const uint32_t mlen = inBatch ? zstdgpu_SeqUnpackMLen(d0, d1) : 0u;
+        const uint32_t offs = zstdgpu_SeqUnpackOffs(d1);
+        const uint32_t start = WavePrefixSum(llen + mlen);
+        const uint32_t batchOut = WaveActiveSum(llen + mlen);
+        const uint32_t batchLit = WaveActiveSum(llen);
+
+        // Waits until the executing wave has started the previous batch (published its start, see zstdgpu_ExecuteSequences_Lit).
+        ZSTDGPU_LOOP for (;;)
+        {
+            // Makes each iteration read the start published since the last one.
+            GroupMemoryBarrier();
+            if (WaveReadLaneFirst(zstdgpu_LdsLoadU32(GS_WarmFront)) >= warmPrev)
+            {
+                break;
+            }
+        }
+        const uint32_t safeLine = warmSafe >> kzstdgpu_ExecuteSequences_WarmLineShift;
+
+        uint32_t warm = 0u;
+        // The first lines of each sequence's match source.
+        const uint32_t srcBeg = dstOfs + start + llen - offs;
+        const uint32_t srcLineBeg = srcBeg >> kzstdgpu_ExecuteSequences_WarmLineShift;
+        const uint32_t srcLineLast = (srcBeg + mlen - 1u) >> kzstdgpu_ExecuteSequences_WarmLineShift;
+        ZSTDGPU_UNROLL for (uint32_t i = 0; i < kzstdgpu_ExecuteSequences_WarmMatchLines; ++i)
+        {
+            const uint32_t srcLine = srcLineBeg + i;
+            if (mlen != 0u && srcLine <= srcLineLast && srcLine >= loLine && srcLine < safeLine)
+            {
+                warm |= srt.inoutUnCompressedFramesData[srcLine << kzstdgpu_ExecuteSequences_WarmLineShift];
+            }
+        }
+        // The batch's literal lines, one per lane (a batch rarely has more literal lines than lanes).
+        const uint32_t litLine = (litOfs >> kzstdgpu_ExecuteSequences_WarmLineShift) + laneIdx;
+        if (batchLit != 0u && litLine <= ((litOfs + batchLit - 1u) >> kzstdgpu_ExecuteSequences_WarmLineShift))
+        {
+            warm |= litBuf[litLine << kzstdgpu_ExecuteSequences_WarmLineShift];
+        }
+        // Keeps the warm loads: typed byte loads are below 256, and stopping early would only stop the warming.
+        seqEnd = ((WaveActiveBitOr(warm) >> 8u) != 0u) ? seqIdx : seqEnd;
+
+        warmSafe = warmPrev;
+        warmPrev = dstOfs;
+        dstOfs += batchOut;
+        litOfs += batchLit;
+    }
+}
+
+static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequences_SRT) srt, uint32_t groupId, uint32_t threadId)
 {
     const uint32_t seqStreamCnt = srt.inCounters[0].Seq_Streams;
 
@@ -6505,11 +6597,33 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
     ZSTDGPU_EXECUTE_SEQUENCES_LDS(0, ExecuteSequences)
     #include "zstdgpu_lds_decl_undef.h"
 
-    // LDS holds whatever earlier workgroups left there; batch tags are unique within a frame, so clearing once per frame suffices.
-    for (uint32_t tagIdx = WaveGetLaneIndex(); tagIdx < kzstdgpu_ExecuteSequences_SeqStartTagCount; tagIdx += WaveGetLaneCount())
+    // The group's first wave executes the sequences; the second one (threads from the wave width on) only warms the lines
+    // they read, see zstdgpu_ExecuteSequences_Warm.
+    const bool warmWave = WaveReadLaneFirst(threadId) >= WaveGetLaneCount();
+
+    ZSTDGPU_BRANCH if (!warmWave)
     {
-        zstdgpu_LdsStoreU32(GS_SeqStartTags + tagIdx, ~0u);
+        // LDS holds whatever earlier workgroups left there; batch tags are unique within a frame, so clearing once per frame suffices.
+        for (uint32_t tagIdx = WaveGetLaneIndex(); tagIdx < kzstdgpu_ExecuteSequences_SeqStartTagCount; tagIdx += WaveGetLaneCount())
+        {
+            zstdgpu_LdsStoreU32(GS_SeqStartTags + tagIdx, ~0u);
+        }
+        // No batch started yet.
+        for (uint32_t frontIdx = WaveGetLaneIndex(); frontIdx < kzstdgpu_ExecuteSequences_WarmFrontCount; frontIdx += WaveGetLaneCount())
+        {
+            zstdgpu_LdsStoreU32(GS_WarmFront + frontIdx, 0u);
+        }
     }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Retire redundant waves (just recomputing the same result) when the GPU wave is narrower than the group.
+    if (WaveReadLaneFirst(threadId) >= 2u * WaveGetLaneCount())
+        return;
+
+    // The warm wave's state: the start of the first compressed block and the starts of the last two batches it warmed.
+    uint32_t warmLo = ~0u;
+    uint32_t warmPrev = 0u;
+    uint32_t warmSafe = 0u;
 
     const uint32_t cmpBlockBeg = srt.inPerFrameBlockCountCMP[frameIdx];
     const uint32_t cmpBlockEnd = (frameIdx + 1u < frameCnt)
@@ -6536,6 +6650,8 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
         // The value is the same for the whole group, so the group leaves the loop together.
         if (~0u == blockByteBeg)
             break;
+
+        warmLo = zstdgpu_MinU32(warmLo, blockByteBeg);
 
 #if 0
         for (uint32_t blockByteIdx = blockByteBeg + i; blockByteIdx < blockByteEnd; blockByteIdx += maxCopySize)
@@ -6574,13 +6690,27 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
 
         if (zstdgpu_IsLitTypeCmp(litType))
         {
-            zstdgpu_ExecuteSequences_Lit(srt, srt.inDecompressedLiterals, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags);
+            ZSTDGPU_BRANCH if (warmWave)
+            {
+                zstdgpu_ExecuteSequences_Warm(srt, srt.inDecompressedLiterals, litOffs, blockByteBeg, seqOfs, seqEnd, warmLo, warmPrev, warmSafe, GS_WarmFront);
+            }
+            else
+            {
+                zstdgpu_ExecuteSequences_Lit(srt, srt.inDecompressedLiterals, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags, GS_WarmFront);
+            }
         }
         else if (zstdgpu_IsLitTypeRaw(litType))
         {
-            zstdgpu_ExecuteSequences_Lit(srt, srt.inCompressedData, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags);
+            ZSTDGPU_BRANCH if (warmWave)
+            {
+                zstdgpu_ExecuteSequences_Warm(srt, srt.inCompressedData, litOffs, blockByteBeg, seqOfs, seqEnd, warmLo, warmPrev, warmSafe, GS_WarmFront);
+            }
+            else
+            {
+                zstdgpu_ExecuteSequences_Lit(srt, srt.inCompressedData, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags, GS_WarmFront);
+            }
         }
-        else if (zstdgpu_IsLitTypeRle(litType))
+        else if (zstdgpu_IsLitTypeRle(litType) && !warmWave)
         {
             // NOTE(pamartis): RLE literals contain actual symbol instead of offset, so we set the offsets to zero.
             const uint32_t symbol = litOffs;

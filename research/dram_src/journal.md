@@ -1044,3 +1044,28 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.47% | 0.56% | -0.8 |
 | UPLOAD Stage 2 :: Memcpy Raw/Memset RLE Blocks | 1.0 | 1.0 | -3.88% | 20.84% | -0.2 |
 | VRAM Session | 734.6 | 736.2 | -0.27% | 1.85% | -0.1 |
+
+## exp-4-seqarena-nextdw2-v1 — DecompressSequences arena: the loop-top bitstream preload fetches the first TWO refill dwords (one global_load_b64), so a lane's second refill per sequence no longer issues and waits on its own source load  [REJECT]
+
+- time 2026-12-09T20:53:26, explorer `exp-4`, class `dep-chain`, stage `sequences-arena`, on best `75a092d`
+- hypothesis: After nextdw-v1 only the first refill per sequence is preloaded. The second refill in an iteration (at the ML+LL Get or the state-update Get) issues a source global_load and waits on it at once, a full serial round trip on the bitstream. A sequence reads up to 86 bits, so that happens often per lane and, with 8 stream lanes per wave, in most iterations for the wave. Loading both dwords at the loop top with the FSE table loads hides that round trip on both UPLOAD and VRAM.
+- verdict: **REJECT** — UPLOAD source passes -1.48% Z -2.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.90%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 643.0 | 648.9 | -0.90% | 0.66% | -1.4 |
+| UPLOAD Stage 2 | 610.1 | 615.9 | -0.95% | 0.67% | -1.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 323.3 | 324.4 | -0.33% | 0.63% | -0.5 |
+| UPLOAD Source passes | 319.6 | 324.4 | -1.48% | 0.71% | -2.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 203.1 | 208.1 | -2.42% | 0.80% | -3.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 54.4 | 54.4 | -0.13% | 0.90% | -0.1 |
+| UPLOAD Stage 1 | 18.9 | 18.9 | +0.07% | 0.48% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 11.9 | 11.8 | +0.36% | 0.48% | 0.7 |
+| UPLOAD Stage 0 | 9.5 | 9.5 | -0.18% | 0.36% | -0.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.1 | 9.0 | +0.38% | 0.64% | 0.6 |
+| UPLOAD Stage 0 :: Parse Frames | 5.2 | 5.2 | -0.17% | 0.34% | -0.5 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.31% | 0.55% | 0.6 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.65% | 0.81% | -0.8 |
+| UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.6 | +1.09% | 1.25% | 0.9 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.68% | 0.45% | 1.5 |
+| VRAM Session | 635.4 | 636.5 | -0.17% | 0.64% | -0.3 |

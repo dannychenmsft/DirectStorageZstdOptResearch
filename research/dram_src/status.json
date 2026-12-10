@@ -1,15 +1,13 @@
 {
- "iterations": 39,
+ "iterations": 40,
  "accepts": 10,
  "last": {
-  "id": "exp-2-stage0-wfswalk3-v1",
+  "id": "exp-4-seqarena-nextdw2-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -2.326,
-  "upload_z": -3.82,
-  "time": "2026-12-09T20:47:05"
+  "upload_speedup_pct": -1.479,
+  "upload_z": -2.1,
+  "time": "2026-12-09T20:53:26"
  },
- "best_commit": "03e03a0",
- "queue": [
-  "exp-4-seqarena-nextdw2-v1"
- ]
+ "best_commit": "75a092d",
+ "queue": []
 }

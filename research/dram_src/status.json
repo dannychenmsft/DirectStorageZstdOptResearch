@@ -1,16 +1,13 @@
 {
- "iterations": 88,
+ "iterations": 89,
  "accepts": 33,
  "last": {
-  "id": "exp-3-pcbfsewin-lds-v1",
+  "id": "exp-1-seqlooptrim-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -2.3,
-  "upload_z": -0.59,
-  "time": "2026-12-10T00:58:54"
+  "upload_speedup_pct": 0.567,
+  "upload_z": 0.26,
+  "time": "2026-12-10T01:01:17"
  },
- "best_commit": "acc01de",
- "queue": [
-  "exp-1-seqlooptrim-v1",
-  "exp-2-hufwfuse-v1"
- ]
+ "best_commit": "4a3b1f3",
+ "queue": []
 }

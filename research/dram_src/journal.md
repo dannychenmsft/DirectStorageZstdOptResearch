@@ -2046,3 +2046,25 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 | UPLOAD Stage 1 | 1.8 | 1.8 | -0.97% | 6.06% | -0.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.24% | 5.16% | 0.0 |
 | VRAM Session | 68.2 | 69.3 | -1.84% | 4.33% | -0.4 |
+
+## exp-1-seqlooptrim-v1 — Lane-0 decode loop trim: OR-formed next states (no index mask), stage region first in LDS (no window base add), one compare per repeat-offset test  [REJECT]
+
+- time 2026-12-10T01:01:17, explorer `exp-1`, class `instr`, stage `Decompress Sequences (arena _64_LdsOutCache_128, LdsDecode lane-0 loop)`, on best `4a3b1f3`
+- hypothesis: The lane-0 loop is issue/latency bound with ~105 instructions per sequence. Three mechanical rewrites drop it to 95 (VALU 76->68 on the hot path): shorter state->next-load and bitpos->next-load address chains, and 2 fewer VALU->vcc compare/wait pairs in the pending repeat-offset step.
+- verdict: **REJECT** — UPLOAD source passes +0.57% Z 0.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.66%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 70.6 | 69.3 | +1.66% | 2.29% | 0.7 |
+| UPLOAD Stage 2 | 68.0 | 66.8 | +1.47% | 2.19% | 0.7 |
+| UPLOAD Source passes | 41.6 | 41.2 | +0.57% | 2.15% | 0.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 33.7 | 34.4 | -2.32% | 2.50% | -1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.0 | 28.0 | +3.25% | 2.59% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 3.0 | 2.2 | -84.57% | 588.58% | -0.9 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +6.12% | 4.97% | 1.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +5.26% | 4.11% | 1.2 |
+| VRAM Session | 66.3 | 66.6 | -0.35% | 0.31% | -1.1 |
+
+### seqlooptrim-v1 REJECT (neutral-to-slower instruction cut)
+eval: UPLOAD session 0.984 (se 2.3%), VRAM 1.0035 (se 0.3%); overlapped Lit+Seq scope +2.4% / +1.9%. Confirm ab.py 6x3: session 1.030 / 1.0065 (se 3.3/7.0%), Lit+Seq scope +0.7% / +3.1%. Scope slower in 4/4 arms -> not kept despite -10 instr/iter (user rule keeps neutral cuts only if not slower).
+NOISE NOTE: between-session se has risen to 3-7% (was 0.3-1%) at CPU load 7-14%; parsecd (remote session, GPU encode) + Taskmgr running. Small-gain proposals (<3% session) are unmeasurable until the box is quiet.

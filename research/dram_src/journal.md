@@ -2490,3 +2490,20 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +9.35% | 3.70% | 2.3 |
 | VRAM Session | 59.7 | 66.9 | -11.08% | 5.35% | -2.3 |
 ### hufw-splitbar-v1 (exp-3): REJECT, session +8.3% / +12.5% slower (source -16.4% Z -7.6). AMD driver resolves the split-barrier END as a full wait on all prior dispatches, so Literals queued behind Sequences - the overlap from litseqoverlap/seqfirst was lost. Split barriers are NOT release/acquire on this driver: don't place a split-barrier end between concurrently intended dispatches.
+
+## exp-1-seqpackedsum-v1 — Sequences decode step: packed bit-count sum, bitfield-insert next states, uniform stage base (VALU-only chain cut)  [ACCEPT]
+
+- time 2026-12-10T03:33:30, explorer `exp-1`, class `latency`, stage `Decompress Sequences (_64_LdsOutCache_128 lane-0 decode step)`, on best `f7bb0d0`
+- hypothesis: The lane-0 loop is latency-bound on the chain from one step's LDS table/window loads to the next step's load addresses. Three VALU-only cuts shorten it. (1) The arena elem is re-packed so one v_add3 of the three raw elems gives both the extra-bit sum (bits 0-5) and the state-bit sum (bits 6-10). This replaces 6 extracts + 2 adds. (2) Each next state is a v_bfi of the state bits into the next-state base, with the mask built from the elem alone, instead of extract + add. Valid FSE bases have their low stateBitcnt bits clear. (3) The window read address is a single v_add_lshl from a wave-uniform (SGPR) stage base, dropping the per-step v_add 0x33fc that sat on the bitpos->ds_load path, which was co-critical once (1)/(2) landed. The table index loses its &511 mask because states are provably < 512.
+- verdict: **ACCEPT** — UPLOAD source passes +3.98% Z 3.7 (session +3.15%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 58.6 | 56.8 | +3.15% | 1.42% | 2.2 |
+| UPLOAD Stage 2 | 56.1 | 54.4 | +3.10% | 1.31% | 2.3 |
+| UPLOAD Source passes | 32.8 | 31.5 | +3.98% | 1.04% | 3.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.3 | 27.2 | +3.89% | 0.76% | 4.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.8 | 25.2 | +2.06% | 1.97% | 1.0 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +4.05% | 3.46% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +3.14% | 2.89% | 1.1 |
+| VRAM Session | 58.2 | 55.5 | +4.83% | 1.04% | 4.4 |

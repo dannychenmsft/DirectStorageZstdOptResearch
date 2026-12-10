@@ -110,3 +110,4 @@ exp-3-hufw-lds-v1,dep-chain,huffman-weights (DecompressHuffmanWeights),REJECT,-4
 exp-2-esglcprobe-v1,probe (go/no-go measurement for early ExecuteSequences),ExecuteSequences (stage 2),REJECT,-2.924
 exp-3-litmasksel-v1,latency,decompress-literals,REJECT,-0.849
 exp-3-hufw-splitbar-v1,barrier/concurrency (host-only),Stage 2 pre-span (Huffman weights -> Decompress Sequences),REJECT,-16.361
+exp-1-seqpackedsum-v1,latency,Decompress Sequences (_64_LdsOutCache_128 lane-0 decode step),ACCEPT,3.981

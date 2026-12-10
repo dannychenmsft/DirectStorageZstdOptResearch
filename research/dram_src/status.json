@@ -1,13 +1,13 @@
 {
- "iterations": 111,
- "accepts": 36,
+ "iterations": 112,
+ "accepts": 37,
  "last": {
-  "id": "exp-3-hufw-splitbar-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -16.361,
-  "upload_z": -7.61,
-  "time": "2026-12-10T03:30:04"
+  "id": "exp-1-seqpackedsum-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 3.981,
+  "upload_z": 3.67,
+  "time": "2026-12-10T03:33:30"
  },
- "best_commit": "907cdfe",
+ "best_commit": "e7e957c",
  "queue": []
 }

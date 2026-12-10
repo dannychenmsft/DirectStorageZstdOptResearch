@@ -72,3 +72,4 @@ exp-3-seqelem-v1,instr-reduction,decompress-sequences,ACCEPT,10.447
 exp-2-arena32-v1,dispatch-shape,decompress-sequences,ACCEPT,10.62
 exp-4-exseq-meta-v1,alu,execute-sequences,ACCEPT,0.399
 exp-1-seqpendout-v1,latency-hiding / instr-scheduling,"decompress-sequences (arena LdsOutCache kernel, timed _32_64; shared entry, all LdsOutCache variants)",ACCEPT,4.912
+exp-2-arena64-v1,dispatch-shape,decompress-sequences,ACCEPT,8.881

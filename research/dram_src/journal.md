@@ -1765,3 +1765,21 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 
 ### seqpendout-v1 confirm (eval VRAM arm noisy: session 1.015, Sequences 0.989)
 ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7->49.3 (0.972), VRAM 50.6->47.2 (0.933); session ratios 1.016 / 0.950 dominated by ExecuteSequences swings (+7%/-3%, untouched pass). Sequences negative in all 4 arms (mean ~ -4%); accept kept.
+
+## exp-2-arena64-v1 — Session (FSE arena) sequences kernel on AMD: new MultiStream_64_LdsOutCache_128 variant (2 streams/group, 1 per wave64, no lockstep coupling) instead of MultiStream_32_LdsOutCache_64  [ACCEPT]
+
+- time 2026-12-09T23:43:38, explorer `exp-2`, class `dispatch-shape`, stage `decompress-sequences`, on best `f053d95`
+- hypothesis: Each halving of streams per wave has won so far: arena8 about -20%, arena16 -11.5% and arena32 -14.5% on Sequences at b128. Arena32 also won at b32 and b512. The remaining coupling is 2 decoding lanes per wave64: each step waits for the slower of the two streams' table and window loads, and the wave runs max(lenA, lenB) steps. The last step goes to 1 stream per wave, so each wave runs exactly its stream's length at its own latency. It also doubles the groups at b128 from 74 to 147, which is more waves per SIMD to hide the latency-bound decode step.
+- verdict: **ACCEPT** — UPLOAD source passes +8.88% Z 3.3 (session +5.74%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 100.9 | 95.2 | +5.74% | 2.48% | 2.2 |
+| UPLOAD Stage 2 | 98.0 | 92.3 | +5.91% | 2.47% | 2.3 |
+| UPLOAD Source passes | 70.2 | 64.3 | +8.88% | 2.45% | 3.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 50.7 | 45.2 | +11.87% | 2.29% | 4.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 30.7 | 30.8 | -0.82% | 2.63% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 14.0 | 13.8 | +1.10% | 2.72% | 0.4 |
+| UPLOAD Stage 1 | 1.9 | 1.9 | +0.75% | 3.26% | 0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +0.74% | 2.94% | 0.3 |
+| VRAM Session | 93.7 | 90.2 | +3.81% | 1.47% | 2.5 |

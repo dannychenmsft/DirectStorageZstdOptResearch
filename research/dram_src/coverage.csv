@@ -16,3 +16,6 @@ exp-3-parsewarm-v1,parse-warm,parse-compressed-blocks,ACCEPT,1.148
 exp-4-arena-seqwin64-v2,stage,sequences,REJECT,-4.284
 exp-1-hufwwarm-v1,warm,huffman-weights,REJECT,-3.164
 exp-3-parsewarm-v2,warm,parse-compressed-blocks,REJECT,0.477
+exp-3-parsewarm-v3,warm,parse-compressed-blocks,REJECT,-0.306
+exp-2-parse-plfplan-v1,restructure,parse,REJECT,2.124
+exp-1-arenawarm-ilv-v1,warm,sequences,ACCEPT,1.317

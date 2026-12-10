@@ -525,3 +525,82 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.01% | 0.42% | 0.0 |
 | UPLOAD Stage 0 :: Parse Frames | 1.0 | 1.0 | -7.77% | 18.39% | -0.5 |
 | VRAM Session | 696.5 | 693.8 | +0.36% | 1.15% | 0.3 |
+
+## exp-3-parsewarm-v3 — ParseCompressedBlocks: seed the bit buffer from the block-start burst (drops 1-2 dependent L2 fetches per block) and stop waiting on the sequences-section burst right away  [REJECT]
+
+- time 2026-12-09T19:36:08, explorer `exp-3`, class `warm`, stage `parse-compressed-blocks`, on best `0fdaf1c`
+- hypothesis: Diagnosis of the v1 ISA (one lane per block, every s_wait_loadcnt is serial on the thread path). (1) After burst A is waited, InitWithSegment/Refill(4) re-fetches dword offs/4, which burst A line 0 already loaded: one dependent L2 hop on every block. The literals-header refill (szFmt 2/3, or any unaligned offs) is a second one on most blocks. (2) Burst B is OR-accumulated, so s_wait_loadcnt 0 follows it immediately. RT_B is then fully serial before the HUF_Streams / HUF_Streams_DecodedBytes atomics, whose returning add is waited right after anyway (loadcnt is in order). These are pure serialization on both sources: no extra work removes them.
+- verdict: **REJECT** — UPLOAD source passes -0.31% Z -0.2 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.23%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 719.3 | 720.2 | -0.23% | 1.85% | -0.1 |
+| UPLOAD Stage 2 | 675.9 | 677.1 | -0.29% | 1.89% | -0.2 |
+| UPLOAD Source passes | 373.3 | 374.0 | -0.31% | 1.71% | -0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 346.1 | 346.2 | -0.15% | 2.04% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 234.7 | 236.1 | -0.73% | 2.02% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 58.7 | 58.4 | +0.37% | 2.11% | 0.2 |
+| UPLOAD Stage 1 | 22.7 | 22.4 | +1.28% | 1.51% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 16.3 | 16.0 | +1.27% | 1.95% | 0.6 |
+| UPLOAD Stage 0 | 15.9 | 15.9 | -0.14% | 1.20% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.7 | 9.6 | +1.09% | 1.37% | 0.8 |
+| UPLOAD Stage 1 :: Parse Frames | 4.5 | 4.3 | +4.47% | 3.10% | 1.4 |
+| UPLOAD Stage 0 :: Plan Last Frame | 4.1 | 4.0 | +0.30% | 1.16% | 0.3 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -0.02% | 1.09% | -0.0 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.26% | 1.58% | 0.2 |
+| UPLOAD Stage 0 :: Parse Frames | 1.4 | 1.4 | -13.88% | 21.21% | -0.8 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.65% | 0.67% | -1.0 |
+| UPLOAD Stage 2 :: Memcpy Raw/Memset RLE Blocks | 1.0 | 0.9 | +3.34% | 12.67% | 0.3 |
+| VRAM Session | 706.2 | 683.3 | +3.35% | 0.80% | 4.1 |
+
+## exp-2-parse-plfplan-v1 — Plan the partial last frame inside Count Blocks (parallel lower bounds in LDS); Plan Last Frame applies the stored plan with no source reads  [REJECT]
+
+- time 2026-12-09T19:38:48, explorer `exp-2`, class `restructure`, stage `parse`, on best `0fdaf1c`
+- hypothesis: Plan Last Frame (Dispatch(1,1,1), one thread) costs 3.9 ms UPLOAD and 2.45 ms VRAM. It re-walks the last frame from the source: frame header, then every block header hop to the end of the frame (the walk always runs to the last block), plus one serial zstdgpu_CompressedBlockLowerBound per in-window compressed block (2-3 dependent loads each). Count Blocks already walks that same frame; it only throws the result away via kzstdgpu_BlockWindowSkipFrame. If Count records the window candidates and computes the plan, PLF needs no source reads. The block-slot caps are the only input that depends on the other frames, and they apply as a cheap check.
+- verdict: **REJECT** — pass-level win (Stage 0 (us) +14.84% Z 10.1; Stage 0 :: Plan Last Frame (us) +1432.43% Z 903.6) but: UPLOAD Stage 1 :: Parse Frames (us) -14.09% Z -8.7; VRAM Stage 1 :: Parse Frames (us) -20.32% Z -9.1
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 733.3 | 715.6 | +2.09% | 3.29% | 0.6 |
+| UPLOAD Stage 2 | 689.7 | 673.6 | +1.99% | 3.38% | 0.6 |
+| UPLOAD Source passes | 378.7 | 369.5 | +2.12% | 3.16% | 0.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 354.6 | 346.0 | +2.06% | 3.44% | 0.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 240.3 | 233.8 | +2.29% | 3.63% | 0.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 59.2 | 57.8 | +1.98% | 3.01% | 0.6 |
+| UPLOAD Stage 1 | 22.8 | 23.2 | -1.98% | 2.12% | -1.0 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 16.5 | 16.2 | +1.61% | 2.77% | 0.6 |
+| UPLOAD Stage 0 | 16.0 | 14.0 | +14.84% | 1.28% | 10.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.8 | 9.6 | +1.57% | 2.67% | 0.6 |
+| UPLOAD Stage 1 :: Parse Frames | 4.3 | 5.0 | -14.09% | 1.88% | -8.7 |
+| UPLOAD Stage 0 :: Plan Last Frame | 4.1 | 0.3 | +1432.43% | 0.10% | 903.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.8 | 1.7 | +3.14% | 2.18% | 1.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.77% | 1.97% | 0.4 |
+| UPLOAD Stage 0 :: Parse Frames | 1.6 | 1.7 | -23.23% | 32.92% | -0.9 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.10% | 0.73% | 0.1 |
+| VRAM Session | 708.9 | 686.7 | +2.82% | 3.78% | 0.7 |
+
+## exp-1-arenawarm-ilv-v1 — Arena sequences: interleave the source warm bursts with the FSE table build instead of running them before it  [ACCEPT]
+
+- time 2026-12-09T19:41:02, explorer `exp-1`, class `warm`, stage `sequences`, on best `0fdaf1c`
+- hypothesis: Stage 0 has no other source reader: only Count Blocks and Plan Last Frame (both exp-2, both scoped) read the source. The untimed 3.2 ms (UPLOAD 8.46 vs VRAM 5.28 ms) is most likely their wall time bleeding past their scope ends; it is not a separate pass. So this is the fallback: a cheaper arena warm. In the HEAD ISA the arenawarm burst loop waits loadcnt 0 every 512-line burst and runs entirely before the FSE idx loads and the table build, so each wave pays about chunkTotal/32 serialized source round trips up front. Issuing one burst ahead of each non-RLE table a wave builds lets the table own first VMEM wait (buffer_load_format_x, in-order loadcnt) cover the burst. The warm round trips then overlap the build round trips, and lines stay identical (same L2 effect).
+- verdict: **ACCEPT** — UPLOAD source passes +1.32% Z 3.1 (session +0.97%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 684.7 | 678.1 | +0.97% | 0.29% | 3.3 |
+| UPLOAD Stage 2 | 642.7 | 636.2 | +1.02% | 0.30% | 3.4 |
+| UPLOAD Source passes | 355.7 | 351.1 | +1.32% | 0.41% | 3.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 328.9 | 327.0 | +0.60% | 0.25% | 2.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 222.9 | 218.9 | +1.81% | 0.41% | 4.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.7 | 55.6 | +0.20% | 0.40% | 0.5 |
+| UPLOAD Stage 1 | 21.9 | 21.8 | +0.33% | 0.35% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.5 | +0.23% | 0.46% | 0.5 |
+| UPLOAD Stage 0 | 15.4 | 15.4 | +0.45% | 0.13% | 3.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.3 | 9.2 | +0.53% | 0.36% | 1.5 |
+| UPLOAD Stage 1 :: Parse Frames | 4.2 | 4.2 | -0.19% | 1.58% | -0.1 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.9 | 3.9 | +1.01% | 0.32% | 3.1 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.30% | 0.25% | 1.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.12% | 0.41% | 0.3 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.14% | 0.37% | -0.4 |
+| UPLOAD Stage 0 :: Parse Frames | 1.0 | 1.0 | +1.05% | 5.33% | 0.2 |
+| VRAM Session | 674.0 | 669.8 | +0.62% | 0.32% | 1.9 |

@@ -1,15 +1,13 @@
 {
- "iterations": 132,
+ "iterations": 133,
  "accepts": 39,
  "last": {
-  "id": "exp-4-exseq-cells128-v1",
+  "id": "exp-1-seqrepscan-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -6.157,
-  "upload_z": -3.95,
-  "time": "2026-12-10T06:08:31"
+  "upload_speedup_pct": -0.077,
+  "upload_z": -0.05,
+  "time": "2026-12-10T06:15:34"
  },
- "best_commit": "4ba5e8e",
- "queue": [
-  "exp-1-seqrepscan-v1"
- ]
+ "best_commit": "bc33acc",
+ "queue": []
 }

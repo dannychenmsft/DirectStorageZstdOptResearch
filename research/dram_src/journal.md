@@ -2868,3 +2868,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -6.26% | 1.87% | -3.6 |
 | VRAM Session | 47.9 | 47.7 | +0.26% | 2.23% | 0.1 |
 - exseq-cells128-v1 note: ES groups hold up to 128 match bytes (2 bytes per lane per round trip), and srclink becomes LDS pointer jumping over a 256-entry map. VGPRs 43 -> 56, LDS 7440 -> 8464 B. ES 0.961 UPLOAD / 0.929 VRAM, but the Lit+Seq span read 1.060 / 1.045 and session 1.025 / 0.997 -> REJECT on session. ES is pipelined with the next request's Lit/Seq, so ES resource growth (VGPRs) taxes the overlapped Seq. Lesson: judge ES changes on session, and keep ES VGPR/LDS growth small.
+
+## exp-1-seqrepscan-v1 — Resolve repeat offsets in the 64-lane flush via a wave scan of repeat-offset maps (off the lane-0 loop)  [REJECT]
+
+- time 2026-12-10T06:15:34, explorer `exp-1`, class `seq-instr-cut`, stage `DecompressSequences (MultiStream_64_LdsOutCache_128, LdsDecode)`, on best `bc33acc`
+- hypothesis: Same lever as seqdeferlen (moving lane-0 loop work to the wave-wide flush pays). MaskSelect (~17 VALU) plus the offset1..3 loop carry is the biggest remaining deferrable chunk in the lane-0 decode loop. The flush runs while the next phase stage loads are in flight, so the added flush work is largely hidden.
+- verdict: **REJECT** — UPLOAD source passes -0.08% Z -0.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.68%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 50.0 | 49.6 | +0.68% | 1.58% | 0.4 |
+| UPLOAD Stage 2 | 47.4 | 47.2 | +0.26% | 1.43% | 0.2 |
+| UPLOAD Source passes | 30.5 | 30.5 | -0.08% | 1.64% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 25.8 | 26.2 | -1.61% | 1.15% | -1.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 19.5 | 19.1 | +1.89% | 1.53% | 1.2 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +7.41% | 3.88% | 1.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +5.80% | 3.09% | 1.8 |
+| VRAM Session | 48.2 | 51.4 | -6.11% | 1.90% | -3.4 |
+- seqrepscan-v1 note: repeat-offset resolution moved from the lane-0 loop into a 64-lane flush scan (loop 90 -> 73 instructions, VGPRs 59 -> 55, flush +~450 instructions per phase). Seq span 1.016 / 1.085 (eval at 37% box load), then 1.039 / 1.047 (6-session at 8% load); session 1.030 / 1.035 -> REJECT. A ~450-instruction flush per phase outweighs the 17-instruction lane-0 cut: flush work is not free when the flush sits on the phase boundary. Contrast seqdeferlen, whose flush addition was small.

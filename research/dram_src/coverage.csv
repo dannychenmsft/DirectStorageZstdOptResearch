@@ -131,3 +131,4 @@ exp-1-seqdeferlen-v1,instr-reduction,decompress-sequences (_64_LdsOutCache_128 L
 exp-2-earlyes-v1,"scheduling/concurrency (early ExecuteSequences, bounded-wait overlap)",Stage 2: Decompress Sequences / Decompress Literals / ExecuteSequences,REJECT,-38.905
 exp-3-lit-quadbound-v1,instr-reduction,Literals (ZstdGpuInitHuffmanTableAndDecompressLiterals),REJECT,-3.225
 exp-4-exseq-cells128-v1,stage,ExecuteSequences,REJECT,-6.157
+exp-1-seqrepscan-v1,seq-instr-cut,"DecompressSequences (MultiStream_64_LdsOutCache_128, LdsDecode)",REJECT,-0.077

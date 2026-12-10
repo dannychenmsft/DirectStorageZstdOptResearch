@@ -2068,3 +2068,8 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 ### seqlooptrim-v1 REJECT (neutral-to-slower instruction cut)
 eval: UPLOAD session 0.984 (se 2.3%), VRAM 1.0035 (se 0.3%); overlapped Lit+Seq scope +2.4% / +1.9%. Confirm ab.py 6x3: session 1.030 / 1.0065 (se 3.3/7.0%), Lit+Seq scope +0.7% / +3.1%. Scope slower in 4/4 arms -> not kept despite -10 instr/iter (user rule keeps neutral cuts only if not slower).
 NOISE NOTE: between-session se has risen to 3-7% (was 0.3-1%) at CPU load 7-14%; parsecd (remote session, GPU encode) + Taskmgr running. Small-gain proposals (<3% session) are unmeasurable until the box is quiet.
+
+### exseq-roundcopy-v1: eval REJECT (noise) -> KEPT on aggregate evidence (manual commit, best.exe updated)
+eval rep b128: ExecuteSequences 31.9->30.0 (0.941, se 2.1%) UPLOAD / 29.0->27.5 (0.951) VRAM; session 0.962 / 0.983; gate source passes +2.42% Z 0.7.
+Confirm ab.py 8x3 (load 7%): ExecuteSequences 0.971 / 0.908; session 0.992 / 0.944.
+ExecuteSequences faster in 4/4 arms (mean -5.8%), session faster in 4/4 (mean -3.0%); same criterion as seq-ldsdecode. Kept.

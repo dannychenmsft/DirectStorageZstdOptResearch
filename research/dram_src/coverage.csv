@@ -85,3 +85,4 @@ exp-1-seqscalarctl-v1,instr,"Decompress Sequences (MultiStream_64_LdsOutCache_12
 exp-4-exseq-fwdpipe-v1,pipeline,execute-sequences,REJECT,3.893
 exp-3-seq-scalar-v1,instr,"Decompress Sequences (MultiStream_64_LdsOutCache_128, the timed LdsDecode arena kernel)",REJECT,-37.479
 exp-1-seqpendnobranch-v1,instr,DecompressSequences,ACCEPT,4.121
+exp-4-exseq-startbits-v1,alu,execute-sequences,REJECT,-4.174

@@ -2010,3 +2010,21 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 | UPLOAD Stage 1 | 1.8 | 1.7 | +0.93% | 2.17% | 0.4 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.93% | 1.77% | 0.5 |
 | VRAM Session | 69.0 | 67.6 | +2.06% | 0.21% | 9.7 |
+
+## exp-4-exseq-startbits-v1 — ExecuteSequences: per-batch LDS sequence-start bitmap replaces the per-group 64-bit WaveActiveBitOr in the owner lookup  [REJECT]
+
+- time 2026-12-10T00:56:26, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `fec5fe9`
+- hypothesis: The per-group metadata chain is on the critical path; meta-v1 showed that about 120 cycles per group is worth about 17%. The owner lookup currently waits for the group end j (ballot, ctz, cselect) and then runs a 64-bit OR reduction: 4 paired DPP steps, permlanex16, DPP, readlane 31, DPP and readlane 63, with s_delay_alu and depctr stalls between them. That serializes about 20 dependent instructions after the j chain. Sequence starts are known per batch, so a 2048-bit start bitmap built once per batch gives each group its 64-bit start window from 3 v_readlane plus 2 s_lshr_b64. The window depends only on gs, so it runs in parallel with the j chain instead of after it, and the reduction disappears from the hot path.
+- verdict: **REJECT** — UPLOAD source passes -4.17% Z -1.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.64%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 79.0 | 80.5 | -2.64% | 3.91% | -0.7 |
+| UPLOAD Stage 2 | 76.1 | 77.5 | -2.52% | 3.85% | -0.7 |
+| UPLOAD Source passes | 46.7 | 48.3 | -4.17% | 4.00% | -1.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 39.1 | 41.4 | -6.34% | 2.74% | -2.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 32.3 | 32.1 | -0.35% | 3.90% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.0 | 1.3 | -80.94% | 462.63% | -0.9 |
+| UPLOAD Stage 1 | 2.0 | 2.1 | -5.93% | 5.81% | -1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -5.31% | 5.06% | -1.1 |
+| VRAM Session | 70.4 | 65.5 | +7.00% | 3.50% | 1.9 |

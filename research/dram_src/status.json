@@ -1,13 +1,16 @@
 {
- "iterations": 86,
+ "iterations": 87,
  "accepts": 33,
  "last": {
-  "id": "exp-1-seqpendnobranch-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 4.121,
-  "upload_z": 4.19,
-  "time": "2026-12-10T00:33:20"
+  "id": "exp-4-exseq-startbits-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -4.174,
+  "upload_z": -1.09,
+  "time": "2026-12-10T00:56:26"
  },
- "best_commit": "4945738",
- "queue": []
+ "best_commit": "fec5fe9",
+ "queue": [
+  "exp-2-hufwfuse-v1",
+  "exp-3-pcbfsewin-lds-v1"
+ ]
 }

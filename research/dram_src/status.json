@@ -1,15 +1,13 @@
 {
- "iterations": 91,
- "accepts": 34,
+ "iterations": 92,
+ "accepts": 35,
  "last": {
-  "id": "exp-2-litwarmbackoff-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": 1.688,
-  "upload_z": 1.02,
-  "time": "2026-12-10T01:21:53"
+  "id": "exp-1-seqrarefree-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 9.197,
+  "upload_z": 4.54,
+  "time": "2026-12-10T01:24:43"
  },
- "best_commit": "2661e79",
- "queue": [
-  "exp-1-seqrarefree-v1"
- ]
+ "best_commit": "4c72b66",
+ "queue": []
 }

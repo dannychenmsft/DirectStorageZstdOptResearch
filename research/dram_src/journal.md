@@ -2113,3 +2113,26 @@ GATE NOTE: for a patch whose diff only touches ExecuteSequences, the source-pass
 | UPLOAD Stage 1 | 1.7 | 1.7 | +1.46% | 2.58% | 0.6 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.46% | 2.28% | 0.6 |
 | VRAM Session | 66.2 | 65.8 | +0.62% | 1.06% | 0.6 |
+
+## exp-1-seqrarefree-v1 — Branch-free rare (>64-bit) sequence state bits: select from window low half + the 32 bits below it instead of a scalar branch to a dependent LDS reload  [ACCEPT]
+
+- time 2026-12-10T01:24:43, explorer `exp-1`, class `latency`, stage `Decompress Sequences _64_LdsOutCache_128 (arena lane-0 decode loop)`, on best `fcb0603`
+- hypothesis: HEAD ends every lane-0 sequence step with v_cmp(bitcnt>64) -> s_wait_alu depctr_va_vcc -> s_cmp vcc -> taken s_cbranch over a rare reload block: a VALU->SALU sync + taken branch in the middle of the latency-bound chain, every step. Removing it (and the branch) shortens each step without lengthening the data chain.
+- verdict: **ACCEPT** — UPLOAD source passes +9.20% Z 4.5 (session +3.85%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 69.4 | 66.7 | +3.85% | 2.08% | 1.8 |
+| UPLOAD Stage 2 | 66.8 | 64.1 | +4.13% | 2.05% | 1.9 |
+| UPLOAD Source passes | 41.5 | 38.0 | +9.20% | 1.85% | 4.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 34.9 | 31.4 | +10.83% | 2.02% | 4.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.8 | 28.7 | -3.25% | 2.48% | -1.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.9 | 1.7 | -70.10% | 138.54% | -1.7 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -3.29% | 2.96% | -1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -2.88% | 2.61% | -1.1 |
+| VRAM Session | 66.4 | 66.9 | -0.81% | 3.22% | -0.3 |
+
+### seqrarefree-v1 confirmation (6 sessions x 3 runs, rep b128)
+UPLOAD: session 72.9 -> 65.3 ms (ratio 0.902 se 0.035, Z 2.8); overlapped Lit+Seq span 35.9 -> 30.1 (0.842); ES 0.982.
+VRAM: session 0.999 (se 0.059, noisy); span 32.2 -> 29.9 (0.929); ES 1.064 (se 0.064, noise - untouched).
+Kept: span faster in every eval round and both confirm arms. Lesson: removing the mid-body sync + taken branch (rare >64-bit reload) shortens the lane-0 chain - latency-path cuts win where pure instruction cuts (seqlooptrim) did not.

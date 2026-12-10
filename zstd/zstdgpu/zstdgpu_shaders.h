@@ -6205,6 +6205,19 @@ static void zstdgpu_ExecuteSequencePair_FusedCopy(ZSTDGPU_RW_TYPED_BUFFER(uint32
     }
 }
 
+// Batch-relative output positions [0, count) that can carry a sequence-start tag in LDS (see zstdgpu_ExecuteSequences_Lit).
+static const uint32_t kzstdgpu_ExecuteSequences_SeqStartTagCount = 1024u;
+
+// LDS partitioning macro list for sequence execution.
+#define ZSTDGPU_EXECUTE_SEQUENCES_LDS(base, size)                                       \
+    ZSTDGPU_LDS_SIZE(size)                                                              \
+    ZSTDGPU_LDS_BASE(base)                                                              \
+    ZSTDGPU_LDS_REGION(SeqStartTags    , kzstdgpu_ExecuteSequences_SeqStartTagCount)
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_EXECUTE_SEQUENCES_LDS(0, ExecuteSequences);
+#include "zstdgpu_lds_decl_undef.h"
+
 /**
  *  NOTE(pamartis): This function exists solely to allow calling the same code and passing different 'litBuf'
  *                  from different condition:
@@ -6236,7 +6249,8 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                                          uint32_t dstOfs,
                                          uint32_t dstEnd,
                                          uint32_t seqIdx,
-                                         uint32_t seqEnd)
+                                         uint32_t seqEnd,
+                                         ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_SeqStartTags)
 {
     ZSTDGPU_BRANCH if (seqIdx < seqEnd)
     {
@@ -6285,6 +6299,13 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
             const bool fitOk = laneIdx < batchCnt && dstBase + end <= dstEnd;
             const uint32_t fitThr = end + groupMax - (fitOk ? zstdgpu_MinU32(groupMax, offs) : 0u);
 
+            // Tag each sequence start (batch-relative output position) in LDS with the batch's first sequence index, so a group
+            // gets its start bit mask from one LDS read and a ballot instead of a cross-lane OR reduction.
+            if (laneIdx < batchCnt && start < kzstdgpu_ExecuteSequences_SeqStartTagCount)
+            {
+                zstdgpu_LdsStoreU32(GS_SeqStartTags + start, seqIdx);
+            }
+
             uint32_t k = 0;
             uint32_t gs = 0; // batch-relative output start of sequence k
 
@@ -6297,8 +6318,14 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
             uint32_t pendLitSel = 0;     // per lane: ~0 if its byte is a literal, else 0
             uint32_t pendLit    = 0;
             uint32_t pendMatch  = 0;
+            // Per lane: the tag at batch-relative output position 'min(gs, count - 64) + lane'. A group's metadata reads the tags
+            // of the next group's window, so the LDS read completes while the group is stored and loaded.
+            uint32_t startTag = zstdgpu_LdsLoadU32(GS_SeqStartTags + laneBit);
             ZSTDGPU_LOOP for (;;)
             {
+                // Start bits of batch sequences in the 64 bytes at 'gs' (see the tag stores above), used only when in range.
+                const bool tagsInRange = gs <= kzstdgpu_ExecuteSequences_SeqStartTagCount - 64u;
+
                 // Greedily fuse sequences k..j-1 into one wave-cooperative store: the group spans at most 'groupMax' bytes, and
                 // every match source precedes the group start (offs >= end relative to the group start), so all source bytes
                 // were stored by earlier groups and the group needs a single load round trip. 'j == k' once k >= batchCnt.
@@ -6312,26 +6339,36 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                                  : laneCnt;
 
                 uint32_t groupLen = 0;
+                uint32_t nextTag = 0;
                 uint32_t ownLitStoreEnd = 0;
                 uint32_t ownLitDelta = 0;
                 uint32_t ownOffs = 0;
                 ZSTDGPU_BRANCH if (j > k)
                 {
                     groupLen = WaveReadLaneAt(end, j - 1u) - gs;
+                    nextTag = zstdgpu_LdsLoadU32(GS_SeqStartTags + zstdgpu_MinU32(gs + groupLen, kzstdgpu_ExecuteSequences_SeqStartTagCount - 64u) + laneBit);
 
                     // Bit mask of group sequence starts (relative to the group start); a byte's owning sequence is k - 1 plus
                     // the number of starts at or below it. The owner's values are read with all lanes active.
-                    // One 64-bit reduction (both dword halves share each DPP step) rather than the high dword in a branch.
-                    uint32_t startsLo = 1u;
-                    uint32_t startsHi = 0u;
-                    ZSTDGPU_BRANCH if (j > k + 1u)
+                    // Starts tagged with this batch at bytes past the group only change owners of lanes at or past 'groupLen',
+                    // whose values are discarded, and those owners are still batch lanes.
+                    const uint32_t4 tagged = WaveActiveBallot(startTag == seqIdx);
+                    uint32_t startsLo = tagged.x;
+                    uint32_t startsHi = tagged.y;
+                    ZSTDGPU_BRANCH if (!tagsInRange)
                     {
-                        // Lanes k..j-1 are exactly those starting inside the group: earlier lanes start before 'gs' (wrapping
-                        // high) and later ones at or past its end.
-                        const uint32_t relStart = start - gs;
-                        const uint64_t starts = WaveActiveBitOr((relStart < groupLen) ? ((uint64_t)1u << (relStart & 63u)) : (uint64_t)0u);
-                        startsLo = (uint32_t)starts;
-                        startsHi = (uint32_t)(starts >> 32u);
+                        // One 64-bit reduction (both dword halves share each DPP step) rather than the high dword in a branch.
+                        startsLo = 1u;
+                        startsHi = 0u;
+                        ZSTDGPU_BRANCH if (j > k + 1u)
+                        {
+                            // Lanes k..j-1 are exactly those starting inside the group: earlier lanes start before 'gs' (wrapping
+                            // high) and later ones at or past its end.
+                            const uint32_t relStart = start - gs;
+                            const uint64_t starts = WaveActiveBitOr((relStart < groupLen) ? ((uint64_t)1u << (relStart & 63u)) : (uint64_t)0u);
+                            startsLo = (uint32_t)starts;
+                            startsHi = (uint32_t)(starts >> 32u);
+                        }
                     }
                     const uint32_t ownerRank = zstdgpu_CountBitsU32(startsLo & laneLELo) + zstdgpu_CountBitsU32(startsHi & laneLEHi);
                     const uint32_t owner = k - 1u + ownerRank;
@@ -6356,13 +6393,15 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                 {
                     // All lanes load; lanes at or past 'groupLen' discard their values (out-of-range typed loads return 0).
                     const uint32_t p = gs + laneIdx;
+                    // Before the loads: otherwise the compiler copies a load result into its loop register and waits for it here.
+                    pendLitSel = (uint32_t)((int32_t)(p - ownLitStoreEnd) >> 31u); // p < ownLitStoreEnd (both < 2^31)
                     pendDst    = dstBase + p;
                     pendLit    = litBuf[litBase + p + ownLitDelta];
                     pendMatch  = srt.inoutUnCompressedFramesData[pendDst - ownOffs];
-                    pendLitSel = (uint32_t)((int32_t)(p - ownLitStoreEnd) >> 31u); // p < ownLitStoreEnd (both < 2^31)
                     pendLen    = groupLen;
                     gs += groupLen;
                     k = j;
+                    startTag = nextTag;
                 }
                 else
                 {
@@ -6376,6 +6415,7 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                     zstdgpu_ExecuteSequence_RoundCopy(srt.inoutUnCompressedFramesData, seqDstOfs, litBuf, seqLitOfs, seq, dstEnd);
                     gs += seq.llen + seq.mlen;
                     k += 1u;
+                    startTag = zstdgpu_LdsLoadU32(GS_SeqStartTags + zstdgpu_MinU32(gs, kzstdgpu_ExecuteSequences_SeqStartTagCount - 64u) + laneBit);
                 }
             }
             dstOfs = dstBase + gs;
@@ -6402,6 +6442,16 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
 
     if (frameIdx >= frameCnt)
         return;
+
+    #include "zstdgpu_lds_decl_base.h"
+    ZSTDGPU_EXECUTE_SEQUENCES_LDS(0, ExecuteSequences)
+    #include "zstdgpu_lds_decl_undef.h"
+
+    // LDS holds whatever earlier workgroups left there; batch tags are unique within a frame, so clearing once per frame suffices.
+    for (uint32_t tagIdx = WaveGetLaneIndex(); tagIdx < kzstdgpu_ExecuteSequences_SeqStartTagCount; tagIdx += WaveGetLaneCount())
+    {
+        zstdgpu_LdsStoreU32(GS_SeqStartTags + tagIdx, ~0u);
+    }
 
     const uint32_t cmpBlockBeg = srt.inPerFrameBlockCountCMP[frameIdx];
     const uint32_t cmpBlockEnd = (frameIdx + 1u < frameCnt)
@@ -6466,11 +6516,11 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
 
         if (zstdgpu_IsLitTypeCmp(litType))
         {
-            zstdgpu_ExecuteSequences_Lit(srt, srt.inDecompressedLiterals, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd);
+            zstdgpu_ExecuteSequences_Lit(srt, srt.inDecompressedLiterals, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags);
         }
         else if (zstdgpu_IsLitTypeRaw(litType))
         {
-            zstdgpu_ExecuteSequences_Lit(srt, srt.inCompressedData, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd);
+            zstdgpu_ExecuteSequences_Lit(srt, srt.inCompressedData, litOffs, litOffs + litSize, blockByteBeg, blockByteEnd, seqOfs, seqEnd, GS_SeqStartTags);
         }
         else if (zstdgpu_IsLitTypeRle(litType))
         {

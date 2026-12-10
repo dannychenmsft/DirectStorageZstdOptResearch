@@ -18,6 +18,10 @@
 
 #include "../srt_headers/ZstdGpuSrt_ExecuteSequences.h"
 
+groupshared uint32_t Lds[kzstdgpu_ExecuteSequences_LdsSize];
+#define ZSTDGPU_LDS Lds
+#include "../zstdgpu_lds_hlsl.h"
+
 [RootSignature(ZSTDGPU_SRT_RS_ExecuteSequences)]
 [numthreads(MAX_COPY_SIZE, 1, 1)]
 void main(uint groupId : SV_GroupId, uint i : SV_GroupThreadId)

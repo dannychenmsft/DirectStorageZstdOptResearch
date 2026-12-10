@@ -1569,3 +1569,21 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 | 2.0 | 2.0 | +0.04% | 0.62% | 0.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.10% | 0.89% | 0.1 |
 | VRAM Session | 177.4 | 167.7 | +5.83% | 0.62% | 9.0 |
+
+## exp-4-exseq-group-v1 — ExecuteSequences: greedy wave-parallel sequence groups (one store round trip per <=64 B group) replace the 2-sequence pair loop  [ACCEPT]
+
+- time 2026-12-09T23:08:29, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `e92153a`
+- hypothesis: ExecuteSequences wall time is set by the slowest frame (wave) in each 128-frame batch, not the mean. On rep b128, the per-batch max frames have 15K-50K sequences of about 5 B each: about 98% tier-1 pairs, with almost no long matches (which is why match8 was null). The sum over batches of per-batch-max modeled round trips is 334.5K, so 55 ms / 334.5K is about 164 ns (~470 clk) per round trip: one dependent load->store round trip plus about 80 scalar instructions per PAIR. Fusing more sequences per round trip cuts the critical chain.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: ExecuteSequences (us) +22.96% Z 46.6; source passes -0.48% Z -1.0, session +5.69%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 180.0 | 170.3 | +5.69% | 0.44% | 12.3 |
+| UPLOAD Stage 2 | 177.0 | 167.3 | +5.81% | 0.44% | 12.4 |
+| UPLOAD Source passes | 124.8 | 125.4 | -0.48% | 0.48% | -1.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 105.2 | 105.9 | -0.71% | 0.50% | -1.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.2 | 44.9 | +22.96% | 0.40% | 46.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.3 | +0.13% | 0.16% | 0.8 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.60% | 0.52% | -1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.96% | 0.84% | -1.2 |
+| VRAM Session | 178.8 | 168.8 | +5.89% | 0.26% | 21.1 |

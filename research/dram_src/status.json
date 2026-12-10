@@ -1,15 +1,16 @@
 {
- "iterations": 63,
- "accepts": 18,
+ "iterations": 64,
+ "accepts": 19,
  "last": {
   "id": "exp-4-exseq-group-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -1.436,
-  "upload_z": -1.48,
-  "time": "2026-12-09T23:06:23"
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": -0.485,
+  "upload_z": -1.01,
+  "time": "2026-12-09T23:08:29"
  },
- "best_commit": "0b6cfa2",
+ "best_commit": "a17e110",
  "queue": [
+  "exp-1-seqheadlight-v1",
   "exp-3-seqwindow-v1"
  ]
 }

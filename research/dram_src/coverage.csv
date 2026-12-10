@@ -133,3 +133,4 @@ exp-3-lit-quadbound-v1,instr-reduction,Literals (ZstdGpuInitHuffmanTableAndDecom
 exp-4-exseq-cells128-v1,stage,ExecuteSequences,REJECT,-6.157
 exp-1-seqrepscan-v1,seq-instr-cut,"DecompressSequences (MultiStream_64_LdsOutCache_128, LdsDecode)",REJECT,-0.077
 exp-3-lit-penta-v1,instr-reduction,decompress-literals,REJECT,0.207
+exp-4-exseq-cells128-v2,stage,ExecuteSequences,REJECT,-2.115

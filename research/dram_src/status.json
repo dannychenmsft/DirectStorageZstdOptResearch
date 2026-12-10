@@ -1,13 +1,13 @@
 {
- "iterations": 134,
+ "iterations": 135,
  "accepts": 39,
  "last": {
-  "id": "exp-3-lit-penta-v1",
+  "id": "exp-4-exseq-cells128-v2",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.207,
-  "upload_z": 0.08,
-  "time": "2026-12-10T06:24:45"
+  "upload_speedup_pct": -2.115,
+  "upload_z": -0.88,
+  "time": "2026-12-10T06:37:26"
  },
- "best_commit": "426d6bf",
+ "best_commit": "3862fe9",
  "queue": []
 }

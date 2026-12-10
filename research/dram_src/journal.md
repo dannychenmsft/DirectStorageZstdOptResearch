@@ -2904,3 +2904,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +0.93% | 2.91% | 0.3 |
 | VRAM Session | 51.0 | 48.7 | +4.66% | 0.93% | 4.8 |
 - lit-penta-v1 note: Literals decodes 5 codes per 64-bit window (5 dwords per 4 windows); 12.06 -> 11.25 instructions per symbol, VGPRs 40 -> 42. Span UPLOAD 0.972 / 1.033 (eval+extension) / 1.034 (6-session), VRAM 0.955 (drift) / 1.006; session UPLOAD mean ~1.014 -> REJECT (not shown not-slower on the target arm). Literals instruction cuts now give diminishing returns: below about 12 instructions per symbol, Literals is no longer the overlap tax.
+
+## exp-4-exseq-cells128-v2 — ES 128-byte groups (cells128) at the base footprint: requested VGPRs 46 (HW alloc 48, same as base) and LDS 7440 B (same as base)  [REJECT]
+
+- time 2026-12-10T06:37:26, explorer `exp-4`, class `stage`, stage `ExecuteSequences`, on best `3862fe9`
+- hypothesis: cells128-v1 cut ES (0.961 UPLOAD / 0.929 VRAM) but lost on the overlapped Lit+Seq span (1.060/1.045), attributed to ES growing from 48 to 60 allocated VGPRs and +1 KB LDS. v2 keeps the identical group/round-trip structure (emulator: 1957 vs 3093 round trips per critical frame) with exactly the base HW footprint, so the overlapped kernels see no occupancy change.
+- verdict: **REJECT** — UPLOAD source passes -2.11% Z -0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.75%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 50.7 | 49.8 | +1.75% | 2.38% | 0.7 |
+| UPLOAD Stage 2 | 48.1 | 47.1 | +2.04% | 2.29% | 0.9 |
+| UPLOAD Source passes | 31.0 | 31.7 | -2.11% | 2.46% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.3 | 26.9 | -1.92% | 2.18% | -0.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 19.7 | 18.2 | +8.48% | 2.25% | 3.5 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -2.74% | 5.02% | -0.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -2.28% | 4.22% | -0.6 |
+| VRAM Session | 51.6 | 46.5 | +10.43% | 3.00% | 3.2 |
+
+- cells128-v2 confirmation (6 sessions x 3 runs, rep b128): UPLOAD session 51.8 -> 49.5 ms (0.957), ES 0.894, Seq 0.992; VRAM session 48.9 -> 47.3 ms (0.968), ES 0.915, Seq 1.001. The eval's source-pass regression (-2.1% Z -0.9) did not reproduce; Seq is neutral at the base footprint, so the ES cut reaches session. **ACCEPT-OVERRIDE** as 3862fe9. Lesson: the cells128 win needs the base VGPR/LDS footprint; v1's 56-60 VGPRs were the tax.

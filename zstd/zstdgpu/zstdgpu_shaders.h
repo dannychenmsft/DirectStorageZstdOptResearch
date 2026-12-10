@@ -4639,22 +4639,25 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
 
 // `zstdgpu_UpdatePreviousAndRecomputeIncoming`, with each selection made by a mask of all ones or all zeros rather than by
 // a comparison. On the GPU, a comparison writes a lane mask to scalar registers, and the selection reading it waits for
-// the comparison to complete; the decode step runs this alongside its serial chain, which then waits too. A sequence's
-// literal length is below 2^18 and its offset below 2^29 (see `zstdgpu_PackSeqArenaElem`), so each difference below is
-// small and its sign, spread by an arithmetic shift, is the result of the comparison it replaces. An offset of 4 or more
-// is not a repeat offset, and with or without the literal length's adjustment, it shifts the three offsets.
+// the comparison to complete; the decode step runs this alongside its serial chain, which then waits too. An offset is
+// at least 1 (`1 << n` plus n bits) and below 2^29 (see `zstdgpu_PackSeqArenaElem`), so `offset - 4` is small and its
+// sign, spread by an arithmetic shift, is whether the offset is a repeat offset. The masks by the adjusted offset (one more
+// if the literal length is 0) come from a constant instead, with a shift by `2 * offset + (literal length != 0)`, clamped
+// to 9, and an extract of a bit each: whether the adjusted offset is at least 2, 3 and 4 in bits 0, 8 and 16 of the
+// shifted constant, rather than an adjustment and then a difference and an arithmetic shift each. An offset of 4 or more
+// (index 8, or 9 when clamped) is not a repeat offset, and with or without the adjustment, it shifts the three offsets.
 static uint32_t zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(ZSTDGPU_PARAM_INOUT(uint32_t) offset1,
                                                                       ZSTDGPU_PARAM_INOUT(uint32_t) offset2,
                                                                       ZSTDGPU_PARAM_INOUT(uint32_t) offset3,
                                                                       uint32_t offset,
                                                                       uint32_t llen)
 {
-    ZSTDGPU_ASSERT(offset < (1u << 29u) && llen < (1u << 31u));
-    const uint32_t offsetAdj = offset + ((llen - 1u) >> 31u);
+    ZSTDGPU_ASSERT(offset != 0u && offset < (1u << 29u) && llen < (1u << 31u));
+    const uint32_t adjAtLeastBits = 0x0343d3f4u >> zstdgpu_MinU32((offset << 1u) + zstdgpu_MinU32(llen, 1u), 9u);
+    const uint32_t adjAtLeast2 = (uint32_t)((int32_t)(adjAtLeastBits << 31u) >> 31u);
+    const uint32_t adjAtLeast3 = (uint32_t)((int32_t)(adjAtLeastBits << 23u) >> 31u);
+    const uint32_t adjAtLeast4 = (uint32_t)((int32_t)(adjAtLeastBits << 15u) >> 31u);
     const uint32_t isRep = (uint32_t)((int32_t)(offset - 4u) >> 31u);
-    const uint32_t adjAtLeast2 = (uint32_t)((int32_t)(1u - offsetAdj) >> 31u);
-    const uint32_t adjAtLeast3 = (uint32_t)((int32_t)(2u - offsetAdj) >> 31u);
-    const uint32_t adjAtLeast4 = (uint32_t)((int32_t)(3u - offsetAdj) >> 31u);
 
     const uint32_t repOffset12 = (offset2 & adjAtLeast2) | (offset1 & ~adjAtLeast2);
     const uint32_t repOffset34 = (zstdgpu_SubtractByteFromSeqOffset(offset1) & adjAtLeast4) | (offset3 & ~adjAtLeast4);

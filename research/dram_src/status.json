@@ -1,16 +1,15 @@
 {
- "iterations": 36,
+ "iterations": 37,
  "accepts": 10,
  "last": {
-  "id": "exp-2-stage0-fsthdrwarm-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 0.727,
-  "upload_z": 1.76,
-  "time": "2026-12-09T20:30:57"
+  "id": "exp-4-seqarena-lenalu-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -2.156,
+  "upload_z": -2.34,
+  "time": "2026-12-09T20:35:06"
  },
- "best_commit": "da42538",
+ "best_commit": "4ab5bb5",
  "queue": [
-  "exp-3-s0streamwarm-v2",
-  "exp-4-seqarena-lenalu-v1"
+  "exp-3-s0streamwarm-v2"
  ]
 }

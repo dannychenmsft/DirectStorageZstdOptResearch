@@ -968,3 +968,28 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 | UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.6 | +0.90% | 0.72% | 1.3 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.79% | 0.21% | 3.7 |
 | VRAM Session | 653.0 | 659.4 | -0.97% | 0.41% | -2.4 |
+
+## exp-4-seqarena-lenalu-v1 — DecompressSequences: compute LL/ML baseline + extra-bit counts with ALU instead of the static-table reads, removing the second dependent memory round trip per sequence  [REJECT]
+
+- time 2026-12-09T20:35:06, explorer `exp-4`, class `dep-chain`, stage `sequences-arena`, on best `4ab5bb5`
+- hypothesis: After nextdw-v1, each arena decode-loop iteration still has two serial memory round trips: the FSE table reads (+ the preloaded refill dword), then the LL and ML baseline/extra-bit reads from the static SEQ_*_EXTRA_BITS_AND_BASELINES arrays. The arrays compile to 2 global_loads from code-segment constants (s_getpc), indexed by the FSE symbols, so they wait on the table read, and the ML+LL bit read waits on them. Computing them in ~20 VALU each takes that round trip off every sequence on both UPLOAD and VRAM.
+- verdict: **REJECT** — UPLOAD source passes -2.16% Z -2.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.26%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 668.3 | 669.8 | -0.26% | 0.79% | -0.3 |
+| UPLOAD Stage 2 | 634.6 | 636.5 | -0.33% | 0.80% | -0.4 |
+| UPLOAD Source passes | 335.2 | 342.4 | -2.16% | 0.94% | -2.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 333.1 | 327.4 | +1.72% | 0.67% | 2.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 212.0 | 218.5 | -3.04% | 1.44% | -2.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.0 | 55.6 | +0.68% | 0.94% | 0.7 |
+| UPLOAD Stage 1 | 19.4 | 19.2 | +1.10% | 0.62% | 1.8 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.1 | 12.0 | +0.92% | 0.88% | 1.0 |
+| UPLOAD Stage 0 | 9.7 | 9.6 | +0.71% | 0.47% | 1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.4 | 9.2 | +1.45% | 0.83% | 1.7 |
+| UPLOAD Stage 0 :: Parse Frames | 5.2 | 5.1 | +0.42% | 0.49% | 0.9 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +1.20% | 0.48% | 2.5 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.18% | 0.75% | 0.2 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.6 | +1.59% | 0.84% | 1.9 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.45% | 0.63% | -0.7 |
+| VRAM Session | 655.5 | 671.3 | -2.37% | 0.56% | -4.3 |

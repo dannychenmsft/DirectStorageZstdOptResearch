@@ -35,3 +35,4 @@ exp-4-seqarena-nextdw-v1,,,ERROR,
 exp-4-seqarena-nextdw-v1,dep-chain,sequences-arena,REJECT,
 exp-4-seqarena-nextdw-v1,dep-chain,sequences-arena,ACCEPT,3.696
 exp-2-stage0-fsthdrwarm-v1,warm,stage0-count,ACCEPT,0.727
+exp-4-seqarena-lenalu-v1,dep-chain,sequences-arena,REJECT,-2.156

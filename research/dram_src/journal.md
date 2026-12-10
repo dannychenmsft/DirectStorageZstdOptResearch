@@ -3018,3 +3018,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 46.2 | 45.7 | +0.95% | 5.14% | 0.2 |
 
 - seqarenaslots-v2 note: 128 slots (+0.33 MB) instead of v1's 256. Seq 0.957 / 0.942, ES 1.048 / 1.042, session 1.002 / 0.991 -> **REJECT** (neutral). Same shape as v1 at a quarter of the memory, so arena footprint is not the cause. The ES loss scales with the extra Seq concurrency: the Seq time saved by removing slot waits is spent in ES, which shares the GPU. Lesson: at b128, Seq-only concurrency increases move time from Seq into ES rather than removing it. Only per-wave work cuts (lane-0 op cuts) reach session.
+
+## exp-1-seqstoreidx-v1 — Seq lane-0 loop: cache lengths of the current sequence and the resolved offset of the previous one at the step index (offset cache index shifted by +1)  [REJECT]
+
+- time 2026-12-10T07:25:17, explorer `exp-1`, class `instr`, stage `Decompress Sequences (_64_LdsOutCache_128, LdsDecode lane-0 loop)`, on best `482bbaf`
+- hypothesis: The step caches the previous sequence at min(k-1,127): an SALU min path (s_wait_alu) plus loop-carried pendLLen/pendMLen copies on the back edge. Storing the current sequence lengths at k (after ReadSequence) and the previous offset also at k (offset cache maps sequence j to slot (j+1)&127) removes them without adding flush work beyond one add+and on the offs read address.
+- verdict: **REJECT** — UPLOAD source passes -5.32% Z -1.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -4.27%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 47.1 | 48.8 | -4.27% | 4.75% | -0.9 |
+| UPLOAD Stage 2 | 44.5 | 46.1 | -4.05% | 4.81% | -0.9 |
+| UPLOAD Source passes | 28.8 | 30.2 | -5.32% | 4.89% | -1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 24.1 | 25.1 | -4.84% | 5.06% | -1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 18.3 | 18.6 | -2.57% | 4.55% | -0.6 |
+| UPLOAD Stage 1 | 1.8 | 1.9 | -8.01% | 4.84% | -1.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -6.69% | 4.36% | -1.6 |
+| VRAM Session | 49.9 | 46.5 | +5.79% | 6.88% | 0.8 |
+
+- seqstoreidx-v1 confirmation: UPLOAD Seq 1.051 / 0.945 / 1.032 (eval / extension / 6-session; noise se 4-8%), VRAM Seq 0.996; session UPLOAD 1.045 / 0.945 / 1.013 (mean about 1.00), VRAM 0.984. Neutral, and it cuts 5 loop instructions and 4 VGPRs -> **ACCEPT-OVERRIDE** as 24c0b8d under the keep-neutral-instruction-cuts policy.

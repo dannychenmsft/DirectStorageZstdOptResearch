@@ -1,13 +1,13 @@
 {
- "iterations": 140,
+ "iterations": 141,
  "accepts": 40,
  "last": {
-  "id": "exp-3-seqarenaslots-v2",
+  "id": "exp-1-seqstoreidx-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 2.792,
-  "upload_z": 1.15,
-  "time": "2026-12-10T07:21:32"
+  "upload_speedup_pct": -5.322,
+  "upload_z": -1.15,
+  "time": "2026-12-10T07:25:17"
  },
- "best_commit": "4d7fe7c",
+ "best_commit": "482bbaf",
  "queue": []
 }

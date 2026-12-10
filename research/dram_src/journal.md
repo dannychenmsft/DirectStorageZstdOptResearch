@@ -1891,3 +1891,20 @@ MEASUREMENT NOTE: from here on, per-pass Literals/Sequences times are overlapped
 | UPLOAD Stage 1 | 1.7 | 1.7 | +0.89% | 3.46% | 0.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.86% | 2.97% | 0.3 |
 | VRAM Session | 93.3 | 83.1 | +11.41% | 3.96% | 2.6 |
+
+## exp-1-hufpair-v1 — Huffman literals: 2-symbol (paired) decode table entries, same 2048-dword LDS table  [REJECT]
+
+- time 2026-12-10T00:07:16, explorer `exp-1`, class `instr`, stage `InitHuffmanTableAndDecompressLiterals`, on best `ccf5670`
+- hypothesis: Literals decode is latency-bound (about 1 decode wave per SIMD at b128): each symbol costs one dependent peek -> ds_load -> shift chain. When the bitsMax bits a state peeks also hold the whole next code (len1+len2 <= bitsMax, common for literals with 4-7 bit codes), one lookup can output both symbols, cutting dependent LDS round trips per symbol by the symbols-per-lookup ratio (about 1.3-1.8 on text-like literals, ~1.0 on near-8-bit-entropy literals).
+- verdict: **REJECT** — UPLOAD source passes -2.99% Z -4.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.31%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 77.1 | 78.9 | -2.31% | 0.96% | -2.5 |
+| UPLOAD Stage 2 | 74.6 | 76.4 | -2.36% | 0.88% | -2.7 |
+| UPLOAD Source passes | 48.9 | 50.4 | -2.99% | 0.70% | -4.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 44.1 | 45.6 | -3.20% | 0.52% | -6.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.2 | 28.5 | -1.15% | 1.44% | -0.8 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -1.01% | 3.05% | -0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.79% | 2.41% | -0.3 |
+| VRAM Session | 75.3 | 76.4 | -1.44% | 0.33% | -4.4 |

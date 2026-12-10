@@ -20,7 +20,8 @@ QUEUE = os.path.join(WORK, 'queue')
 BIN = os.path.join(WORK, 'bin')
 BEST_EXE = os.path.join(BIN, 'best.exe')
 MSBUILD = r'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MSBuild.exe'
-SCOPE = ('zstd/zstdgpu/',)
+SCOPE = ('zstd/zstdgpu/', 'zstd/tools/srtgen/zstdgpu_srt_decl.h')
+SCOPE_PATHS = ['zstd/zstdgpu', 'zstd/tools/srtgen/zstdgpu_srt_decl.h']
 MIN_GAIN = 1.0      # % speedup on the UPLOAD-source metric
 MIN_Z = 3.0
 VRAM_MAX_LOSS = 1.0  # % slowdown tolerated on the VRAM-source guard (only if also Z < -2)
@@ -55,8 +56,8 @@ def wait_quiet(limit=30.0, tries=20):
 
 def revert():
     # git apply --3way stages new files; unstage them so clean removes them.
-    git('reset', '-q', 'HEAD', '--', 'zstd/zstdgpu')
-    git('checkout', 'HEAD', '--', 'zstd/zstdgpu')
+    git('reset', '-q', 'HEAD', '--', *SCOPE_PATHS)
+    git('checkout', 'HEAD', '--', *SCOPE_PATHS)
     git('clean', '-fdq', 'zstd/zstdgpu')
 
 
@@ -148,7 +149,7 @@ def main():
         res['verdict'], res['reason'] = verdict, reason
         res['seconds'] = round(time.time() - t0)
         if verdict == 'ACCEPT' and not args.no_commit:
-            git('add', '-A', 'zstd/zstdgpu')
+            git('add', '-A', *SCOPE_PATHS)
             msg = f"dram-src {args.id}: {res['title']}\n\n{res['hypothesis']}\n\nUPLOAD-source {res.get('upload_speedup_pct', 0):+.2f}% (Z {res.get('upload_z', 0):.1f}); VRAM-source {res.get('vram_speedup_pct', 0):+.2f}%.\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
             c = git('commit', '-q', '-m', msg)
             if c.returncode != 0:
@@ -171,7 +172,7 @@ def main():
     bad = [p for p in patch_paths(patch) if p != '/dev/null' and not p.startswith(SCOPE)]
     if bad:
         return finish('REJECT', f'out of scope: {bad}')
-    if git('status', '--porcelain', 'zstd/zstdgpu').stdout.strip():
+    if git('status', '--porcelain', *SCOPE_PATHS).stdout.strip():
         return finish('ERROR', 'evaluator tree zstd/zstdgpu is dirty')
     a = git('apply', '--3way', '--whitespace=nowarn', patch)
     if a.returncode != 0 or '<<<<<<<' in git('diff').stdout:

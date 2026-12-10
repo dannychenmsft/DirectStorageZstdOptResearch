@@ -1271,3 +1271,25 @@ exp-4 VRAM staging-copy for literals: dropped as redundant with rolling warm (no
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.14% | 0.63% | -0.2 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -4.65% | 4.79% | -1.0 |
 | VRAM Session | 202.2 | 198.7 | +1.68% | 1.46% | 1.1 |
+
+## exp-1-litwarmwave-v4 — Literals rolling warm tuning (axis: round size, step 2): 8-line (1 KB) warm rounds instead of 16, same 8-line lead trigger  [ACCEPT]
+
+- time 2026-12-09T21:58:57, explorer `exp-1`, class `warm`, stage `literals`, on best `ce48201`
+- hypothesis: v3 (32->16 lines) won because fewer lines in flight per stream means less link queueing, with each stream's near lines served first (Little's law on a throughput-bound source link). 8-line rounds cut the lead range from 8-24 to 8-16 lines (average in flight 16->12). The minimum lead stays 8 lines, about 2 round trips of runway, since a due stream can wait up to one in-flight round of the warm wave plus its own round trip. That keeps more safety than the alternative (16-line rounds with a 4-line lead, same average, minimum lead 4).
+- verdict: **ACCEPT** — pass-level: Stage 2 :: Decompress Literals (us) +5.41% Z 16.6; source passes +0.18% Z 0.4, session +0.01%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 202.4 | 202.4 | +0.01% | 0.41% | 0.0 |
+| UPLOAD Stage 2 | 199.4 | 199.4 | +0.01% | 0.42% | 0.0 |
+| UPLOAD Source passes | 147.5 | 147.2 | +0.18% | 0.45% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 123.8 | 124.3 | -0.40% | 0.46% | -0.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.0 | 55.2 | -0.44% | 0.41% | -1.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 17.1 | 16.2 | +5.41% | 0.31% | 16.6 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.51% | 0.27% | 1.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.64% | 0.28% | 2.3 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -8.85% | 6.08% | -1.6 |
+| VRAM Session | 201.6 | 201.7 | -0.05% | 0.46% | -0.1 |
+
+Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neutral (Sequences scope +0.4%, overlap). Kept because it is also an instruction/VGPR reduction (39->38 VGPR, ISA 7412->7228 B). Round size likely converged; next Literals gains must come from elsewhere.
+

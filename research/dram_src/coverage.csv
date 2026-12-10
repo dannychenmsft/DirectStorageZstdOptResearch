@@ -47,3 +47,4 @@ exp-3-pcblitwarm-v1,cross-stage-warm,parse-compressed-blocks -> decompress-liter
 exp-2-seq-warmtrim-v1,warm,sequences,ACCEPT,1.612
 exp-1-litwarmwave-v2,warm,literals,ACCEPT,2.552
 exp-1-litwarmwave-v3,warm,literals,ACCEPT,1.355
+exp-1-litwarmwave-v4,warm,literals,ACCEPT,0.176

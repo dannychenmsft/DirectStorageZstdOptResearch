@@ -1,13 +1,13 @@
 {
- "iterations": 93,
+ "iterations": 94,
  "accepts": 35,
  "last": {
-  "id": "exp-3-seqstage-lookahead-v1",
+  "id": "exp-4-exseq-group128-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -5.014,
-  "upload_z": -4.59,
-  "time": "2026-12-10T01:32:56"
+  "upload_speedup_pct": -4.181,
+  "upload_z": -3.01,
+  "time": "2026-12-10T01:44:00"
  },
- "best_commit": "a516cec",
+ "best_commit": "97b455f",
  "queue": []
 }

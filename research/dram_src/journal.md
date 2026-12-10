@@ -2153,3 +2153,21 @@ Kept: span faster in every eval round and both confirm arms. Lesson: removing th
 | UPLOAD Stage 1 | 1.7 | 1.7 | +2.10% | 1.95% | 1.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.55% | 1.60% | 1.0 |
 | VRAM Session | 63.5 | 65.5 | -3.26% | 3.43% | -1.0 |
+
+## exp-4-exseq-group128-v1 — ES groups of up to 128 B per wave64 (2 bytes per lane, 1 load round trip per group) instead of 64 B  [REJECT]
+
+- time 2026-12-10T01:44:00, explorer `exp-4`, class `latency`, stage `ExecuteSequences (ES_Lit group pipeline)`, on best `97b455f`
+- hypothesis: The slowest frame in each batch sets ES time. Its cost is about one exposed load round trip per fused group, plus the group metadata. With 2-byte cells per lane, a group can span 2x the wave width, so a run of short sequences needs about half as many groups. Model (stats5, frames5.csv, rep b128, greedy grouping, per-batch critical frame summed over 25 batches): crit units 142,335 (64 B) -> 110,918 (128 B), -22%. Earlier ES models over-predicted about 2.5x, so I expect about -8% ES.
+- verdict: **REJECT** — UPLOAD source passes -4.18% Z -3.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -4.84%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 64.9 | 68.2 | -4.84% | 1.19% | -4.3 |
+| UPLOAD Stage 2 | 62.3 | 65.5 | -4.85% | 1.27% | -4.0 |
+| UPLOAD Source passes | 36.9 | 38.5 | -4.18% | 1.45% | -3.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 30.2 | 31.2 | -3.41% | 2.85% | -1.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.0 | 29.7 | -5.73% | 1.24% | -4.9 |
+| UPLOAD Stage 1 | 1.8 | 1.9 | -4.44% | 2.35% | -2.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.7 | 2.1 | -85.34% | 412.52% | -1.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -3.87% | 1.89% | -2.1 |
+| VRAM Session | 64.7 | 70.2 | -7.99% | 4.40% | -2.0 |

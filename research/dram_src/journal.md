@@ -2923,3 +2923,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 51.6 | 46.5 | +10.43% | 3.00% | 3.2 |
 
 - cells128-v2 confirmation (6 sessions x 3 runs, rep b128): UPLOAD session 51.8 -> 49.5 ms (0.957), ES 0.894, Seq 0.992; VRAM session 48.9 -> 47.3 ms (0.968), ES 0.915, Seq 1.001. The eval's source-pass regression (-2.1% Z -0.9) did not reproduce; Seq is neutral at the base footprint, so the ES cut reaches session. **ACCEPT-OVERRIDE** as b9eca1a (code landed together with records). Lesson: the cells128 win needs the base VGPR/LDS footprint; v1's 56-60 VGPRs were the tax.
+
+## exp-3-seqarenaslots-v1 — Session FSE arena covers the GPU-resident Seq groups instead of a quarter of the block slots  [REJECT]
+
+- time 2026-12-10T06:51:32, explorer `exp-3`, class `host-scheduling/arena-concurrency`, stage `Decompress Sequences (FSE-arena kernel)`, on best `6013073`
+- hypothesis: The session arena is sized min(capacity, AlignUp(blockSlots/4,64)). With the demo exact slot allowance (pre-scan: densest batch 436 cmp blocks -> blockSlots 571) that is 192 streams = 96 arena slots, while rep b128 batches have 256-436 seq streams = 128-218 groups. Only 96 groups decode at once; the rest are already resident (16 KB LDS each, 8/WGP x 32 WGP = 256 groups fit) but spin on InterlockedOr for a slot. A makespan model of the per-batch Seq dispatch (group cost = max nbSeq of its 2 streams + 1500 overhead, greedy in-order slot acquisition) gives 96 slots 363.7k vs >=160 slots 321.1k = 0.883 (unbounded issue); with a processor-sharing issue cap of 300/200/150 concurrent decode waves the ratio is 0.893/0.970/1.006.
+- verdict: **REJECT** — UPLOAD source passes +2.49% Z 0.7 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.59%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 52.1 | 52.4 | -0.59% | 3.58% | -0.2 |
+| UPLOAD Stage 2 | 49.3 | 49.5 | -0.55% | 3.58% | -0.2 |
+| UPLOAD Source passes | 33.1 | 32.2 | +2.49% | 3.38% | 0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.0 | 27.0 | +3.47% | 3.26% | 1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 19.1 | 20.1 | -5.54% | 3.97% | -1.5 |
+| UPLOAD Stage 1 | 1.9 | 1.9 | -0.94% | 4.09% | -0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -0.21% | 3.69% | -0.1 |
+| VRAM Session | 79.4 | 63.5 | +21.45% | 8.12% | 2.2 |
+
+- seqarenaslots-v1 confirmation (6 sessions x 3 runs, rep b128; run se 6-8%, noisy): UPLOAD session 0.974, Seq 0.926, ES 1.018; VRAM session 1.021, Seq 0.967, ES 1.090. Across eval and confirmation, Seq is faster in every run (0.93/0.93 UPLOAD, 1.00/0.97 VRAM), but ES is slower in every run (1.02/1.02 UPLOAD, 1.10/1.09 VRAM). Session improves on UPLOAD and regresses on VRAM, so the arms disagree: **REJECT**. Hypothesis: the larger arena (96 -> 256 slots, about +1.6 MB) widens the footprint ES reads, so ES loses cache locality, and the extra resident Seq groups compete with the overlapped ES. Follow-up idea: an intermediate slot count (128-160), or slot reuse that keeps ES reads cache-local.

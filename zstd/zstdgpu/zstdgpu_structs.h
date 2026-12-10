@@ -1648,6 +1648,30 @@ static inline void zstdgpu_HuffmanStream_Advance(ZSTDGPU_PARAM_INOUT(zstdgpu_Huf
     }
 }
 
+// Consume with a whole Huffman table entry (symbol << 8 | bitcnt): bitPos accumulates the entry, and bits [0, 8) of the
+// sum stay bitPos plus the bit counts (below 64 + 4 * 11 < 128 in a group of 4 decodes), so the symbol bits above them
+// never carry into it. zstdgpu_HuffmanStream_AdvanceEntries drops them. This saves extracting each bitcnt.
+static inline void zstdgpu_HuffmanStream_ConsumeEntry(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, uint32_t symbolAndBitcnt)
+{
+    ZSTDGPU_ASSERT(stream.maxBitsPerCode >= (symbolAndBitcnt & 0xffu));
+    stream.window <<= (symbolAndBitcnt & 63u);
+    stream.bitPos += symbolAndBitcnt;
+}
+
+// zstdgpu_HuffmanStream_Advance after a group of zstdgpu_HuffmanStream_ConsumeEntry: bit 6 of bitPos tells whether
+// data0 is consumed, and bits [0, 6) are the bits of the next U64 consumed either way.
+static inline void zstdgpu_HuffmanStream_AdvanceEntries(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
+{
+    ZSTDGPU_ASSERT((stream.bitPos & 0x80u) == 0u);
+    if ((stream.bitPos & 64u) != 0u)
+    {
+        stream.data0          = stream.data1;
+        stream.data1          = stream.data2;
+        stream.lastByteOffset = zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u;
+    }
+    stream.bitPos &= 63u;
+}
+
 static inline void zstdgpu_Backward_BitBuffer_Init(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer) outBitBuffer, ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment)
 {
     const uint32_t endbyte = segment.offs + segment.size - 1u;

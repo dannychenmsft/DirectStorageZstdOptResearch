@@ -3970,17 +3970,17 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         uint32_t state = 0;
 
         // Head bytes (up to 3) before the first dword-aligned output address.
-        // See @last_peek / lane-fetch-accumulation notes in zstdgpu_HuffmanStream: a fetch loads 64 bits
-        // and each decode consumes <= 11, so at most one zstdgpu_HuffmanStream_ConditionalFetch is needed
-        // per 4 zstdgpu_HuffmanStream_GetFromFetched.
+        // See zstdgpu_HuffmanStream: a group of up to 4 decodes peeks a 64-bit window built once for the group.
         uint32_t byteCursor = compressedLiteral.dst.offs;
         ZSTDGPU_LOOP while (byteCursor < dwordAlignedBeg)
         {
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
+            zstdgpu_HuffmanStream_Prefetch(stream, 1u);
+            zstdgpu_HuffmanStream_BeginWindow(stream);
+            state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             zstdgpu_TypedStoreU8(DecompressedLiterals, byteCursor ++, symbol);
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
-            zstdgpu_HuffmanStream_ConditionalFetch(stream);
+            zstdgpu_HuffmanStream_Advance(stream);
         }
 
         // Interior: whole dwords (4 decoded symbols each) written as coalesced 32-bit stores
@@ -3990,30 +3990,34 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         {
             uint32_t dword = 0;
 
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
+            zstdgpu_HuffmanStream_Prefetch(stream, 4u);
+            zstdgpu_HuffmanStream_BeginWindow(stream);
+
+            state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             dword |= symbol;
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
 
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
+            state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             dword |= symbol << 8;
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
 
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
+            state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             dword |= symbol << 16;
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
 
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
-            zstdgpu_HuffmanStream_ConditionalFetch(stream); // place to maximize instructions overlapping the fetch
+            state = zstdgpu_HuffmanStream_Peek(stream);
+            zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
+            dword |= symbol << 24;
+            zstdgpu_HuffmanStream_Consume(stream, bitcnt);
+
+            zstdgpu_HuffmanStream_Advance(stream);
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
             // Publishes the refill position to the warm waves, see `zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals`.
             zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, stream.lastByteOffset);
 #endif
-            zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
-            dword |= symbol << 24;
-            zstdgpu_HuffmanStream_Consume(stream, bitcnt);
 
             DecompressedLiteralsAsDwords[dwordIdx] = dword;
         }
@@ -4022,11 +4026,13 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         byteCursor = dwordAlignedEnd;
         ZSTDGPU_LOOP while (byteCursor < byteAlignedEnd)
         {
-            state = zstdgpu_HuffmanStream_GetFromFetched(stream);
+            zstdgpu_HuffmanStream_Prefetch(stream, 1u);
+            zstdgpu_HuffmanStream_BeginWindow(stream);
+            state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             zstdgpu_TypedStoreU8(DecompressedLiterals, byteCursor ++, symbol);
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
-            zstdgpu_HuffmanStream_ConditionalFetch(stream);
+            zstdgpu_HuffmanStream_Advance(stream);
         }
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
         // Done: the warm waves stop warming the stream.

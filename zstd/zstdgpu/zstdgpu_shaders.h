@@ -3910,6 +3910,12 @@ static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_I
 #define kzstdgpu_DecompressSequences_FseArena_UNDEF 1
 #endif
 
+// Whether each wave warms the cache with its streams' sequence bitstreams before decoding (1, the default).
+#ifndef kzstdgpu_DecompressSequences_WarmSrc
+#define kzstdgpu_DecompressSequences_WarmSrc 1
+#define kzstdgpu_DecompressSequences_WarmSrc_UNDEF 1
+#endif
+
 #include "zstdgpu_lds_decl_size.h"
 ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(0, DecompressSequences_MultiStream_LdsOutCache);
 #include "zstdgpu_lds_decl_undef.h"
@@ -4062,6 +4068,66 @@ static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSe
 }
 #endif
 
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+static const uint32_t kzstdgpu_DecompressSequences_WarmLoadsPerLane = 16u;
+
+// Touches every 64 B line of the sequence bitstreams of the wave's streams (one per lane in `streamActive`
+// lanes) with a few bursts of `kzstdgpu_DecompressSequences_WarmLoadsPerLane` loads per lane: each lane loads
+// a chunk of that many consecutive lines of one stream, the chunks of all streams dealt to the lanes in order,
+// so the source latency is paid once per burst here rather than by each dependent refill of the decode loop.
+// Every load reads bytes the decoder reads too. Returns the OR of the loaded dwords, which the caller must
+// keep alive.
+static uint32_t zstdgpu_DecompressSequences_WarmSrc(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                                     uint32_t seqStreamIdx,
+                                                     bool streamActive,
+                                                     uint32_t streamsPerWave,
+                                                     uint32_t laneIdx,
+                                                     uint32_t laneCnt)
+{
+    const uint32_t kChunk = kzstdgpu_DecompressSequences_WarmLoadsPerLane;
+    const zstdgpu_OffsetAndSize src = srt.inSeqStreamToRef[seqStreamIdx];
+    const uint32_t first = src.offs & ~3u;
+    const uint32_t lineBeg = src.offs >> 6u;
+    const uint32_t lineCnt = (streamActive && src.size > 0u) ? ((src.offs + src.size - 1u) >> 6u) - lineBeg + 1u : 0u;
+    const uint32_t chunkPrefix = WavePrefixSum((lineCnt + kChunk - 1u) / kChunk);
+    const uint32_t chunkTotal = WaveActiveSum((lineCnt + kChunk - 1u) / kChunk);
+    // Line `l = chunk * kChunk + k` of the wave's chunk space, owned by the stream `s`, is valid below
+    // `lineEnd[s]` and starts at `max(l * 64 + lineDelta[s], first[s])`.
+    const uint32_t lineEnd = chunkPrefix * kChunk + lineCnt;
+    const uint32_t lineDelta = (lineBeg - chunkPrefix * kChunk) << 6u;
+    const uint32_t fallback = WaveReadLaneFirst(first);
+
+    uint32_t acc = 0;
+    ZSTDGPU_LOOP
+    for (uint32_t chunkBase = 0; chunkBase < chunkTotal; chunkBase += laneCnt)
+    {
+        const uint32_t chunk = chunkBase + laneIdx;
+
+        // The last stream whose chunks start at or below the lane's chunk owns it.
+        uint32_t ownEnd = 0u, ownDelta = 0u, ownFirst = fallback;
+        for (uint32_t s = 0; s < streamsPerWave; ++s)
+        {
+            const uint32_t sChunkPrefix = WaveReadLaneAt(chunkPrefix, s);
+            const uint32_t sLineEnd = WaveReadLaneAt(lineEnd, s);
+            const uint32_t sLineDelta = WaveReadLaneAt(lineDelta, s);
+            const uint32_t sFirst = WaveReadLaneAt(first, s);
+            const bool owned = chunk >= sChunkPrefix;
+            ownEnd   = owned ? sLineEnd : ownEnd;
+            ownDelta = owned ? sLineDelta : ownDelta;
+            ownFirst = owned ? sFirst : ownFirst;
+        }
+
+        [unroll] for (uint32_t k = 0; k < kChunk; ++k)
+        {
+            const uint32_t lineIdx = chunk * kChunk + k;
+            const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << 6u) + ownDelta, ownFirst) : fallback;
+            acc |= zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, addr);
+        }
+    }
+    return acc;
+}
+#endif
+
 ZSTDGPU_WARN_PUSH_MSVC()
 ZSTDGPU_WARN_STOP_MSVC(6262) /**< CPU reference path emulates shader LDS with an intentionally large local array. */
 static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
@@ -4136,6 +4202,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         zstdgpu_LdsStoreU32(buildSlot, slot);
     }
 
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+    // Warm after the claim, so the source latency overlaps the FSE index loads and the table build.
+    const uint32_t warmAcc = zstdgpu_DecompressSequences_WarmSrc(srt, seqStreamIdx, seqStreamActive, streamsPerWave, laneIdx, laneCnt);
+#endif
+
     ZSTDGPU_FOR_WORK_ITEMS(buildId, buildItemCount, threadId, tgSize)
     {
         const uint32_t tableType = buildId / streamsPerGroup;
@@ -4208,6 +4279,8 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     const uint32_t startMLen = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetMLen
                              + zstdgpu_LdsLoadU32(buildOwner + streamsPerGroup * 2u + seqStreamIdxInGroup) * kzstdgpu_FseArena_StreamDwCount;
     GroupMemoryBarrierWithGroupSync();
+#elif defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+    const uint32_t warmAcc = zstdgpu_DecompressSequences_WarmSrc(srt, seqStreamIdx, seqStreamActive, streamsPerWave, laneIdx, laneCnt);
 #endif
 
     // The stream's inputs are loaded after the table build so they do not stay live across it.
@@ -4233,7 +4306,12 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 
     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
     const uint32_t literalSize = srt.inoutBlockSizePrefix[seqRef.blockId];
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+    // Keeps the warm loads alive: a stream never holds 2^30 sequences, so this always starts from 0.
+    uint32_t totalMLen = (seqRefDst.size >> 30u) != 0u ? warmAcc : 0u;
+#else
     uint32_t totalMLen = 0;
+#endif
 
 #if kzstdgpu_DecompressSequences_FseArena
     // Valid states are below the table size; masking keeps the reads of corrupt streams inside the group's slot.
@@ -4377,6 +4455,11 @@ ZSTDGPU_WARN_POP_MSVC()
 #ifdef kzstdgpu_DecompressSequences_FseArena_UNDEF
 #undef kzstdgpu_DecompressSequences_FseArena_UNDEF
 #undef kzstdgpu_DecompressSequences_FseArena
+#endif
+
+#ifdef kzstdgpu_DecompressSequences_WarmSrc_UNDEF
+#undef kzstdgpu_DecompressSequences_WarmSrc_UNDEF
+#undef kzstdgpu_DecompressSequences_WarmSrc
 #endif
 
 static void zstdgpu_ShaderEntry_FinaliseSequenceOffsets(ZSTDGPU_PARAM_INOUT(zstdgpu_FinaliseSequenceOffsets_SRT) srt, uint32_t threadId)

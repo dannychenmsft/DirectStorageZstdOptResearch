@@ -3488,8 +3488,8 @@ static const uint32_t kzstdgpu_SeqRefillWarmMarginBytes = 2u << kzstdgpu_WarmLin
 // decoder's refill position) under which the stream gets the next round. The lead covers the warm wave waiting for
 // a round of another stream and the source latency of the round. Small rounds keep few lines per stream in flight
 // beyond the lead, so on a throughput-bound source link the near lines of every stream come first.
-static const uint32_t kzstdgpu_LitWarmRoundLines = 16u;
-static const uint32_t kzstdgpu_LitWarmLinesPerLaneMax = 4u;
+static const uint32_t kzstdgpu_LitWarmRoundLines = 8u;
+static const uint32_t kzstdgpu_LitWarmLinesPerLaneMax = 2u;
 static const uint32_t kzstdgpu_LitWarmMarginLines = 8u;
 
 // Touches every L2 line of the source segments of the wave's first `segmentsPerWave` lanes (`src` in `active`

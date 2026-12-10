@@ -2961,3 +2961,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 47.7 | 47.2 | +1.06% | 1.44% | 0.7 |
 
 - batchpf-v1 note: the next batch's d0/d1 and first literal window now load during group 1's pass, removing the exposed s_wait_loadcnt 0 before the group loop. ES is slower: 1.090 UPLOAD and 1.027 VRAM; UPLOAD session 1.059 (Z -4.6) -> **REJECT**. Issuing the prefetch inside the group loop appears to delay group 1's own loads (the in-order return queue sits behind the extra requests), or the extra SGPRs/ISA cost more than the round trip they save. Lesson: ES in-wave prefetch loses again; the companion warm wave remains the working pattern.
+
+## exp-1-seqmasktrim-v1 — Seq lane-0: state masks without extracts (OF mask stored in arena elem, LL/ML mask = bfm(E+c)>>E), isRep from the MaskSelect constant, 32-bit funnel windows  [ACCEPT]
+
+- time 2026-12-10T07:13:44, explorer `exp-1`, class `instr`, stage `DecompressSequences (MultiStream_64 LdsDecode lane-0 loop)`, on best `ae7af6d`
+- hypothesis: The post-wait region of the lane-0 loop is mostly issue/latency bound; removing dependent ops from the state-mask path and letting the window math fill the bubbles after the table wait shortens each step.
+- verdict: **ACCEPT** — UPLOAD source passes +7.04% Z 3.8 (session +3.11%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 48.5 | 47.0 | +3.11% | 1.78% | 1.7 |
+| UPLOAD Stage 2 | 46.0 | 44.3 | +3.68% | 1.76% | 2.0 |
+| UPLOAD Source passes | 30.8 | 28.7 | +7.04% | 1.75% | 3.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.3 | 23.9 | +9.81% | 1.61% | 5.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 17.7 | 18.2 | -3.10% | 1.88% | -1.7 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -6.09% | 2.51% | -2.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -5.29% | 2.20% | -2.5 |
+| VRAM Session | 50.4 | 46.9 | +5.73% | 10.61% | 0.5 |
+
+- seqmasktrim-v1 note: clean ACCEPT as 19c0133. Seq 0.909 / 0.913 (eval / extension, UPLOAD) and 0.891 (VRAM); session 0.969 / 0.971 / 0.946. ES is about 1.03, the usual overlap redistribution. The model's prediction held: the lane-0 cut is about 8 stall cycles per step with no flush cost, and Seq dropped about 9%. Lesson: removing dependent state-mask ops (storing the precomputed mask, using bfm-based masks, and taking constant-table bits) pays off on the lane-0 chain.

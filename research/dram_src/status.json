@@ -1,16 +1,15 @@
 {
- "iterations": 137,
- "accepts": 39,
+ "iterations": 138,
+ "accepts": 40,
  "last": {
-  "id": "exp-4-exseq-batchpf-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -3.983,
-  "upload_z": -2.8,
-  "time": "2026-12-10T07:11:52"
+  "id": "exp-1-seqmasktrim-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 7.045,
+  "upload_z": 3.76,
+  "time": "2026-12-10T07:13:44"
  },
- "best_commit": "4098e91",
+ "best_commit": "19c0133",
  "queue": [
-  "exp-1-seqmasktrim-v1",
   "exp-2-hufw-wave-v1"
  ]
 }

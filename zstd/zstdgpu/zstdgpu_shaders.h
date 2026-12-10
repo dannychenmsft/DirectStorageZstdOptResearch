@@ -3727,7 +3727,7 @@ static void zstdgpu_ConvertThreadgroupIdToDecompressLiteralsInputs(ZSTDGPU_RO_BU
     ZSTDGPU_LDS_REGION(CodeAndSymbol   , kzstdgpu_MaxCount_HuffmanWeights)          \
     ZSTDGPU_LDS_REGION(PreInit         , kzstdgpu_PreInitHuffmanTable_LdsSize)      \
     ZSTDGPU_LDS_REGION(RankIndex       , kzstdgpu_MaxCount_HuffmanWeightRanks)      \
-    ZSTDGPU_LDS_REGION(HuffmanTable    , 1u << (kzstdgpu_MaxCount_HuffmanWeightBits - 1u))
+    ZSTDGPU_LDS_REGION(HuffmanTable    , 1u << kzstdgpu_MaxCount_HuffmanWeightBits)
 
 #include "zstdgpu_lds_decl_size.h"
 ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDecompressLiterals);
@@ -3857,7 +3857,9 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
         const uint32_t symbolAndBitcnt0 = (symbol0 << 8) | bitcnt0;
         const uint32_t symbolAndBitcnt1 = (symbol1 << 8) | bitcnt1;
 
-        zstdgpu_LdsStoreU32(GS_HuffmanTable + statePairId, (symbolAndBitcnt1 << 16) | symbolAndBitcnt0);
+        // One dword per state, so a decode addresses its entry with the peeked state itself and uses it unshifted.
+        zstdgpu_LdsStoreU32(GS_HuffmanTable + stateId0, symbolAndBitcnt0);
+        zstdgpu_LdsStoreU32(GS_HuffmanTable + stateId1, symbolAndBitcnt1);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -3919,9 +3921,7 @@ static inline void zstdgpu_SampleHuffmanSymbolAndBitcnt(ZSTDGPU_PARAM_INOUT(uint
                                                         ZSTDGPU_PARAM_IN(uint32_t) state,
                                                         ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable)
 {
-    const uint32_t statePairId = state >> 1;
-    const uint32_t stateIdInPair = state & 0x1u;
-    const uint32_t symbolAndBitcnt = zstdgpu_LdsLoadU32(GS_HuffmanTable + statePairId) >> (stateIdInPair << 4u);
+    const uint32_t symbolAndBitcnt = zstdgpu_LdsLoadU32(GS_HuffmanTable + state);
     symbol = (symbolAndBitcnt >> 8) & 0xffu;
     bitcnt = symbolAndBitcnt & 0xffu;
 }

@@ -3153,6 +3153,100 @@ static uint32_t zstdgpu_WarmSegmentLines(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
     }
     return acc;
 }
+
+// Per-lane state of a wave touching the lines of its segments as `zstdgpu_WarmSegmentLines` does. Line
+// `l = chunk * kChunk + k` of the wave's chunk space, owned by the segment `s`, is valid below `lineEnd[s]` and
+// starts at `max(l * 64 + lineDelta[s], first[s])`.
+struct zstdgpu_WarmSegmentMap
+{
+    uint32_t first;
+    uint32_t chunkPrefix;
+    uint32_t chunkTotal;
+    uint32_t lineEnd;
+    uint32_t lineDelta;
+    uint32_t fallback;
+};
+
+static zstdgpu_WarmSegmentMap zstdgpu_WarmSegmentLines_Map(zstdgpu_OffsetAndSize src, bool active)
+{
+    const uint32_t kChunk = kzstdgpu_WarmLinesPerLane;
+    const uint32_t lineBeg = src.offs >> 6u;
+    const uint32_t lineCnt = (active && src.size > 0u) ? ((src.offs + src.size - 1u) >> 6u) - lineBeg + 1u : 0u;
+
+    zstdgpu_WarmSegmentMap map;
+    map.first = src.offs & ~3u;
+    map.chunkPrefix = WavePrefixSum((lineCnt + kChunk - 1u) / kChunk);
+    map.chunkTotal = WaveActiveSum((lineCnt + kChunk - 1u) / kChunk);
+    map.lineEnd = map.chunkPrefix * kChunk + lineCnt;
+    map.lineDelta = (lineBeg - map.chunkPrefix * kChunk) << 6u;
+    map.fallback = WaveReadLaneFirst(map.first);
+    return map;
+}
+
+// Issues the loads of the lane's chunk `chunk` (lines past the end of the segments load `map.fallback`).
+static void zstdgpu_WarmSegmentLines_Load(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
+                                          zstdgpu_WarmSegmentMap map,
+                                          uint32_t segmentsPerWave,
+                                          uint32_t chunk,
+                                          out uint32_t lines[kzstdgpu_WarmLinesPerLane])
+{
+    const uint32_t kChunk = kzstdgpu_WarmLinesPerLane;
+
+    // The last segment whose chunks start at or below the lane's chunk owns it.
+    uint32_t ownEnd = 0u, ownDelta = 0u, ownFirst = map.fallback;
+    for (uint32_t s = 0; s < segmentsPerWave; ++s)
+    {
+        const uint32_t sChunkPrefix = WaveReadLaneAt(map.chunkPrefix, s);
+        const uint32_t sLineEnd = WaveReadLaneAt(map.lineEnd, s);
+        const uint32_t sLineDelta = WaveReadLaneAt(map.lineDelta, s);
+        const uint32_t sFirst = WaveReadLaneAt(map.first, s);
+        const bool owned = chunk >= sChunkPrefix;
+        ownEnd   = owned ? sLineEnd : ownEnd;
+        ownDelta = owned ? sLineDelta : ownDelta;
+        ownFirst = owned ? sFirst : ownFirst;
+    }
+
+    [unroll] for (uint32_t k = 0; k < kChunk; ++k)
+    {
+        const uint32_t lineIdx = chunk * kChunk + k;
+        const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << 6u) + ownDelta, ownFirst) : map.fallback;
+        lines[k] = zstdgpu_ByteOffsetLoadU32(buffer, addr);
+    }
+}
+
+// Same as `zstdgpu_WarmSegmentLines`, but issues the bursts two at a time and leaves the loads of the last burst
+// (always issued, possibly of `map.fallback` only) unconsumed in `pending`, so their latency overlaps whatever the
+// caller does before ORing them into the returned value.
+static uint32_t zstdgpu_WarmSegmentLines_Deferred(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
+                                                  zstdgpu_OffsetAndSize src,
+                                                  bool active,
+                                                  uint32_t segmentsPerWave,
+                                                  uint32_t laneIdx,
+                                                  uint32_t laneCnt,
+                                                  out uint32_t pending[kzstdgpu_WarmLinesPerLane])
+{
+    const zstdgpu_WarmSegmentMap map = zstdgpu_WarmSegmentLines_Map(src, active);
+    const uint32_t lastChunkBase = map.chunkTotal > laneCnt ? ((map.chunkTotal - 1u) / laneCnt) * laneCnt : 0u;
+
+    // The last burst is issued after the loop: a loop-carried in-flight burst could need waits for register copies.
+    uint32_t acc = 0;
+    ZSTDGPU_LOOP
+    for (uint32_t chunkBase = 0; chunkBase < lastChunkBase; chunkBase += 2u * laneCnt)
+    {
+        // Chunks at or past `map.chunkTotal` load `map.fallback`.
+        const uint32_t chunkBaseNext = chunkBase + laneCnt < lastChunkBase ? chunkBase + laneCnt : map.chunkTotal;
+        uint32_t lines0[kzstdgpu_WarmLinesPerLane];
+        uint32_t lines1[kzstdgpu_WarmLinesPerLane];
+        zstdgpu_WarmSegmentLines_Load(buffer, map, segmentsPerWave, chunkBase + laneIdx, lines0);
+        zstdgpu_WarmSegmentLines_Load(buffer, map, segmentsPerWave, chunkBaseNext + laneIdx, lines1);
+        [unroll] for (uint32_t k = 0; k < kzstdgpu_WarmLinesPerLane; ++k)
+        {
+            acc |= lines0[k] | lines1[k];
+        }
+    }
+    zstdgpu_WarmSegmentLines_Load(buffer, map, segmentsPerWave, lastChunkBase + laneIdx, pending);
+    return acc;
+}
 #endif
 
 // Huffman-decompressed literals are written with DWORD-coalesced stores: head and tail
@@ -3247,7 +3341,7 @@ static void zstdgpu_ConvertThreadgroupIdToDecompressLiteralsInputs(ZSTDGPU_RO_BU
 ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDecompressLiterals);
 #include "zstdgpu_lds_decl_undef.h"
 
-// Whether the group warms the cache with its literal streams before the Huffman table init (1, the default).
+// Whether the group warms the cache with its literal streams during the Huffman table init (1, the default).
 #ifndef kzstdgpu_DecompressLiterals_WarmSrc
 #define kzstdgpu_DecompressLiterals_WarmSrc 1
 #endif
@@ -3275,23 +3369,20 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
     // Each wave touches every line of the literal streams its lanes would decode (stream `i` of the group in
-    // thread `i`) before the table init, so the serial loads of the stream decoders hit the cache.
-    uint32_t warmAcc = 0;
+    // thread `i`) so the serial loads of the stream decoders hit the cache. The loads are issued after the last
+    // (in-order counted) loads of the table init and consumed after it, so their latency overlaps its LDS work.
+    const uint32_t warmLaneCnt = zstdgpu_MinU32(WaveGetLaneCount(), tgSize);
+    const uint32_t warmWaveThreadBase = WaveReadLaneFirst(threadId);
+    const uint32_t warmGroupLiteralStart = (groupId - htGroupStart) * srt.streamsPerGroup;
+    const uint32_t warmGroupLiteralCount = htLiteralCount > warmGroupLiteralStart ? zstdgpu_MinU32(htLiteralCount - warmGroupLiteralStart, srt.streamsPerGroup) : 0u;
+    const uint32_t warmWaveLiteralCount = warmGroupLiteralCount > warmWaveThreadBase ? zstdgpu_MinU32(warmGroupLiteralCount - warmWaveThreadBase, warmLaneCnt) : 0u;
+    const bool warmActive = threadId < warmGroupLiteralCount;
+    zstdgpu_OffsetAndSize warmSrc;
+    warmSrc.offs = 0u;
+    warmSrc.size = 0u;
+    ZSTDGPU_BRANCH if (warmActive)
     {
-        const uint32_t laneCnt = zstdgpu_MinU32(WaveGetLaneCount(), tgSize);
-        const uint32_t waveThreadBase = WaveReadLaneFirst(threadId);
-        const uint32_t groupLiteralStart = (groupId - htGroupStart) * srt.streamsPerGroup;
-        const uint32_t groupLiteralCount = htLiteralCount > groupLiteralStart ? zstdgpu_MinU32(htLiteralCount - groupLiteralStart, srt.streamsPerGroup) : 0u;
-        const uint32_t waveLiteralCount = groupLiteralCount > waveThreadBase ? zstdgpu_MinU32(groupLiteralCount - waveThreadBase, laneCnt) : 0u;
-        const bool literalActive = threadId < groupLiteralCount;
-        zstdgpu_OffsetAndSize src;
-        src.offs = 0u;
-        src.size = 0u;
-        ZSTDGPU_BRANCH if (literalActive)
-        {
-            src = srt.inLitRefs[htLiteralStart + groupLiteralStart + threadId].src;
-        }
-        warmAcc = zstdgpu_WarmSegmentLines(srt.inCompressedData, src, literalActive, waveLiteralCount, WaveGetLaneIndex(), laneCnt);
+        warmSrc = srt.inLitRefs[htLiteralStart + warmGroupLiteralStart + threadId].src;
     }
 #endif
 
@@ -3316,6 +3407,22 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
         GS_RankIndex,
         GS_CodeAndSymbol
     );
+
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
+    uint32_t warmPending[kzstdgpu_WarmLinesPerLane];
+    const uint32_t warmAcc = zstdgpu_WarmSegmentLines_Deferred(srt.inCompressedData, warmSrc, warmActive, warmWaveLiteralCount, WaveGetLaneIndex(), warmLaneCnt, warmPending);
+    // Never taken (the table has at most 11 bits). A second use of the pending loads that is not after the table
+    // expansion keeps the compiler from sinking them past it to the use that keeps them alive.
+    ZSTDGPU_BRANCH if ((bitsMax >> 30u) != 0u)
+    {
+        uint32_t warmEarlyOr = warmAcc;
+        [unroll] for (uint32_t warmLine = 0; warmLine < kzstdgpu_WarmLinesPerLane; ++warmLine)
+        {
+            warmEarlyOr |= warmPending[warmLine];
+        }
+        htLiteralCount = WaveReadLaneFirst(warmEarlyOr);
+    }
+#endif
 
     GroupMemoryBarrierWithGroupSync();
 
@@ -3349,7 +3456,12 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
     // Keeps the warm loads alive: a Huffman table never serves 2^30 streams, so the count is unchanged.
-    const uint32_t warmOr = WaveActiveBitOr(warmAcc);
+    uint32_t warmLaneOr = warmAcc;
+    [unroll] for (uint32_t warmLine = 0; warmLine < kzstdgpu_WarmLinesPerLane; ++warmLine)
+    {
+        warmLaneOr |= warmPending[warmLine];
+    }
+    const uint32_t warmOr = WaveActiveBitOr(warmLaneOr);
     htLiteralCount = (htLiteralCount >> 30u) != 0u ? warmOr : htLiteralCount;
 #endif
 

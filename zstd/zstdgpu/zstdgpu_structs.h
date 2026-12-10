@@ -868,6 +868,26 @@ static inline uint32_t zstdgpu_FindFirstBitLoU32(uint32_t v)
 #endif
 }
 
+// Like HLSL firstbitlow: returns ~0u for an input of 0.
+static inline uint32_t zstdgpu_FindFirstBitLoU64_OrAllOnes(uint64_t v)
+{
+#ifdef __hlsl_dx_compiler
+    return firstbitlow(v);
+#elif defined(_M_X64)
+    unsigned long index = 0;
+    return _BitScanForward64(&index, v) ? (uint32_t)index : ~0u;
+#else
+    for (uint32_t i = 0; i < 64u; ++i)
+    {
+        if (0 != (v & (1ull << i)))
+        {
+            return i;
+        }
+    }
+    return ~0u;
+#endif
+}
+
 // The input to this function must not be 0.
 static inline uint32_t zstdgpu_FindFirstBitHiU32_Nonzero(uint32_t v)
 {

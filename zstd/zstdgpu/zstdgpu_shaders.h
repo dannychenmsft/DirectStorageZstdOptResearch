@@ -6261,9 +6261,11 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                 // Greedily fuse sequences k..j-1 into one wave-cooperative store: the group spans at most 'groupMax' bytes, and
                 // every match source precedes the group start (offs >= end relative to the group start), so all source bytes
                 // were stored by earlier groups and the group needs a single load round trip. 'j == k' once k >= batchCnt.
+                // One 64-bit find-first-set over the low ballot half (~0 when empty, so the min gives 'laneCnt') keeps this
+                // loop-carried chain short; only waves wider than 64 lanes look at the upper half.
                 const uint32_t4 nf = WaveActiveBallot(fitThr > gs + groupMax);
-                const uint32_t j = (0u != nf.x) ? zstdgpu_FindFirstBitLoU32(nf.x)
-                                 : (0u != nf.y) ? 32u + zstdgpu_FindFirstBitLoU32(nf.y)
+                const uint32_t j = (laneCnt <= 64u || 0u != (nf.x | nf.y))
+                                 ? zstdgpu_MinU32(zstdgpu_FindFirstBitLoU64_OrAllOnes((uint64_t)nf.x | ((uint64_t)nf.y << 32u)), laneCnt)
                                  : (0u != nf.z) ? 64u + zstdgpu_FindFirstBitLoU32(nf.z)
                                  : (0u != nf.w) ? 96u + zstdgpu_FindFirstBitLoU32(nf.w)
                                  : laneCnt;
@@ -6283,7 +6285,10 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                     uint32_t startsHi = 0u;
                     ZSTDGPU_BRANCH if (j > k + 1u)
                     {
-                        const uint64_t starts = WaveActiveBitOr((laneIdx >= k && laneIdx < j) ? ((uint64_t)1u << ((start - gs) & 63u)) : (uint64_t)0u);
+                        // Lanes k..j-1 are exactly those starting inside the group: earlier lanes start before 'gs' (wrapping
+                        // high) and later ones at or past its end.
+                        const uint32_t relStart = start - gs;
+                        const uint64_t starts = WaveActiveBitOr((relStart < groupLen) ? ((uint64_t)1u << (relStart & 63u)) : (uint64_t)0u);
                         startsLo = (uint32_t)starts;
                         startsHi = (uint32_t)(starts >> 32u);
                     }

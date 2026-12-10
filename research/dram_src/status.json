@@ -1,13 +1,13 @@
 {
- "iterations": 141,
+ "iterations": 142,
  "accepts": 40,
  "last": {
-  "id": "exp-1-seqstoreidx-v1",
+  "id": "exp-4-exseq-laststore-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -5.322,
-  "upload_z": -1.15,
-  "time": "2026-12-10T07:25:17"
+  "upload_speedup_pct": -12.156,
+  "upload_z": -2.3,
+  "time": "2026-12-10T07:31:22"
  },
- "best_commit": "482bbaf",
+ "best_commit": "d99d3cd",
  "queue": []
 }

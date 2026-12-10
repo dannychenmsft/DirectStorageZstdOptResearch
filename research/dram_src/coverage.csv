@@ -140,3 +140,4 @@ exp-1-seqmasktrim-v1,instr,DecompressSequences (MultiStream_64 LdsDecode lane-0 
 exp-2-hufw-wave-v1,dep-chain/critical-path,hufweights,REJECT,1.749
 exp-3-seqarenaslots-v2,host-scheduling/arena-concurrency,Decompress Sequences (FSE-arena kernel),REJECT,2.792
 exp-1-seqstoreidx-v1,instr,"Decompress Sequences (_64_LdsOutCache_128, LdsDecode lane-0 loop)",REJECT,-5.322
+exp-4-exseq-laststore-v1,latency,ExecuteSequences,REJECT,-12.156

@@ -3037,3 +3037,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 49.9 | 46.5 | +5.79% | 6.88% | 0.8 |
 
 - seqstoreidx-v1 confirmation: UPLOAD Seq 1.051 / 0.945 / 1.032 (eval / extension / 6-session; noise se 4-8%), VRAM Seq 0.996; session UPLOAD 1.045 / 0.945 / 1.013 (mean about 1.00), VRAM 0.984. Neutral, and it cuts 5 loop instructions and 4 VGPRs -> **ACCEPT-OVERRIDE** as 24c0b8d under the keep-neutral-instruction-cuts policy.
+
+## exp-4-exseq-laststore-v1 — ES: defer each batch's last group (load+store) into the next batch's record-prefetch round trip  [REJECT]
+
+- time 2026-12-10T07:31:22, explorer `exp-4`, class `latency`, stage `ExecuteSequences`, on best `d99d3cd`
+- hypothesis: Each batch boundary currently exposes two serial load round trips: the last group's loads (top of the final group-loop iteration, waited by its store) and then, after the next batch's setup and literal pre-pass, the n0/n1 records + next literal window loads that SC's group-loop preheader flush (s_wait_loadcnt 0) waits for. Issuing the last group's loads together with the next batch's n0/n1 loads makes those two round trips concurrent: about one exposed RT saved per batch (~340 batches per critical frame vs ~1960 modeled RTs), plus one fewer group-loop iteration (no empty-meta pass) per batch.
+- verdict: **REJECT** — UPLOAD source passes -12.16% Z -2.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -11.49%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 45.0 | 50.8 | -11.49% | 5.86% | -2.2 |
+| UPLOAD Stage 2 | 42.4 | 48.0 | -11.63% | 5.84% | -2.3 |
+| UPLOAD Source passes | 27.7 | 31.5 | -12.16% | 6.01% | -2.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 23.1 | 26.4 | -12.57% | 5.86% | -2.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 17.3 | 19.3 | -10.41% | 5.62% | -2.1 |
+| UPLOAD Stage 1 | 1.7 | 1.9 | -9.18% | 6.26% | -1.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -8.86% | 5.69% | -1.7 |
+| VRAM Session | 48.1 | 55.0 | -13.57% | 13.78% | -1.1 |
+
+- laststore-v1 note: the last match group's loads now run alongside the next batch's pre-pass, and the warm-wave margin is now b-3. Eval run was noisy (se 6-14%; Seq moved 14% though unchanged). 6-session confirmation: ES 1.011 / 1.024, session 1.041 / 1.031 (UPLOAD / VRAM) -> **REJECT**. Moving loads earlier in ES again fails to cut time. The tighter warm-wave margin (b-3) may also have cost warm coverage.

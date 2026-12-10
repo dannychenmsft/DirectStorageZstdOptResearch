@@ -1,13 +1,15 @@
 {
- "iterations": 53,
+ "iterations": 54,
  "accepts": 16,
  "last": {
-  "id": "exp-2-lit-coldstart-v1",
+  "id": "exp-1-hufwfirstdw-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.292,
-  "upload_z": 0.98,
-  "time": "2026-12-09T22:19:03"
+  "upload_speedup_pct": -0.783,
+  "upload_z": -0.85,
+  "time": "2026-12-09T22:22:35"
  },
- "best_commit": "402f1f2",
- "queue": []
+ "best_commit": "4748294",
+ "queue": [
+  "exp-3-litwindow-v1"
+ ]
 }

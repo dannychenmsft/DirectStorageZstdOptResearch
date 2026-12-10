@@ -1369,3 +1369,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.16% | 0.42% | 0.4 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.1 | -1.06% | 5.59% | -0.2 |
 | VRAM Session | 199.4 | 201.8 | -1.16% | 0.25% | -4.6 |
+
+## exp-1-hufwfirstdw-v1 — Huffman Weights: fetch each stream's first dword together with its initial reads, so the refill that crosses into the stream's lower 128 B line is not a dependent miss inside the loop  [REJECT]
+
+- time 2026-12-09T22:22:35, explorer `exp-1`, class `dep-chain`, stage `huffman-weights`, on best `4748294`
+- hypothesis: The HufW UPLOAD-VRAM gap is a constant ~3 us per batch at b32, b128 and b512 (0.68 vs 0.60 ms at b128). One thread per stream; a stream is < 128 B, read backward, and often spans two 128 B lines. If the source lines are not L2-resident when HufW runs, the refill that crosses into the lower line is one more cold PCIe round trip on the wave's serial chain. That is any lane of 32, so nearly every wave. Fetching the stream's first dword with the init and next dwords pays that miss in parallel with the init round trip. This also discriminates: if the lines PCB warmed are still in L2 (the journal's hufwwarm-v1 note), this measures neutral, and the residual HufW and small-pass gap is per-access translation/first-touch cost that warming cannot remove. hufwwarm-v1 (2x slower) folded its keep-alive into the loop-carried bitcnt. This version folds it into initialBitcnt, which is already loaded from memory, and nothing in the loop changes.
+- verdict: **REJECT** — UPLOAD source passes -0.78% Z -0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.70%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 203.6 | 205.0 | -0.70% | 0.72% | -1.0 |
+| UPLOAD Stage 2 | 200.6 | 202.0 | -0.71% | 0.73% | -1.0 |
+| UPLOAD Source passes | 148.1 | 149.2 | -0.78% | 0.92% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 125.0 | 125.3 | -0.28% | 1.03% | -0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.5 | 55.7 | -0.49% | 0.40% | -1.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.4 | 16.4 | -0.15% | 0.45% | -0.3 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.21% | 0.44% | -0.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.07% | 0.58% | -0.1 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -4.30% | 7.43% | -0.6 |
+| VRAM Session | 200.6 | 202.0 | -0.66% | 0.58% | -1.1 |

@@ -405,3 +405,41 @@ GATE FAIL fuzz-whole: rc=1
 > single-thread `Plan Last Frame` dispatch (zstdgpu.cpp, Stage 0 list; best.exe rebuilt with it):
 > UPLOAD 4.0 ms vs VRAM 2.4 ms (+1.6). Stage 0 gap on best: Parse Frames Count Blocks 4.6 vs 2.9
 > (+1.7), Plan Last Frame +1.6, ~2 ms still untimed (memsets/barriers; no source reads there).
+
+## exp-3-parsewarm-v1 — ParseCompressedBlocks: per-lane warm bursts of the block-start lines (before the first read) and of the sequences-section lines (as soon as the literals size is known)  [ACCEPT]
+
+- time 2026-12-09T19:18:57, explorer `exp-3`, class `parse-warm`, stage `parse-compressed-blocks`, on best `09af296`
+- hypothesis: ParseCompressedBlocks (one lane per block) parses the headers with a forward bit buffer. Every refill is a dependent global_load_b32 followed by s_wait_loadcnt 0, so each new 64 B line the header reads cross pays a full source round trip, serially. The reads touch two regions per block: (1) the literals header, Huffman tree header/FSE description and 4-stream jump table in the first ~1-3 lines; (2) the sequences header and the LL/OF/ML FSE descriptions at the end of the literals section, ~1-2 lines. Each batch dispatch is latency-bound by that chain.
+- verdict: **ACCEPT** — UPLOAD source passes +1.15% Z 4.2 (session +0.69%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 685.4 | 680.6 | +0.69% | 0.31% | 2.2 |
+| UPLOAD Stage 2 | 642.7 | 638.7 | +0.62% | 0.32% | 1.9 |
+| UPLOAD Source passes | 357.1 | 353.0 | +1.15% | 0.27% | 4.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 328.3 | 327.6 | +0.19% | 0.45% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 222.4 | 220.8 | +0.70% | 0.41% | 1.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.8 | 55.5 | +0.48% | 0.66% | 0.7 |
+| UPLOAD Stage 1 | 22.5 | 21.8 | +3.31% | 0.39% | 8.3 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.6 | 15.3 | +2.04% | 0.50% | 4.0 |
+| UPLOAD Stage 0 | 15.5 | 15.4 | +0.34% | 0.22% | 1.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.8 | 9.2 | +6.15% | 0.30% | 19.4 |
+| UPLOAD Stage 1 :: Parse Frames | 4.2 | 4.2 | -1.12% | 1.80% | -0.6 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.9 | 3.9 | +0.12% | 0.40% | 0.3 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.31% | 0.23% | 1.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.31% | 0.32% | 1.0 |
+| UPLOAD Stage 0 :: Parse Frames | 1.1 | 1.0 | +7.24% | 5.74% | 1.2 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.04% | 0.27% | -0.2 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 0.9 | +12.58% | 0.43% | 26.1 |
+| VRAM Session | 678.5 | 683.0 | -0.67% | 0.29% | -2.3 |
+
+> **Evaluator note (exp-3-parsewarm-v1 ACCEPT, a5dace1).** Real pass-level win: UPLOAD Parse Compressed
+> Blocks 9.8 -> 9.2 ms (+6.2%, Z 19), Stage 1 +3.3% (Z 8), Huffman Weights +2.0% (Z 4; the block-start
+> warm also covers the Huffman tree description). VRAM per-pass all neutral (|Z| <= 2.4); the VRAM
+> session -0.67% Z -2.3 sits in untimed Stage 2 time, not in any pass. The source-passes +1.15% overstates
+> it (~1.3 ms explained + drift).
+> **Timestamp correction:** with the new Plan Last Frame scope, Stage 0 "Parse Frames" (Count Blocks)
+> reads 1.1 ms and Plan Last Frame 3.9 ms (VRAM 2.45). The earlier "Count Blocks 4.6 ms" was mostly Plan
+> Last Frame - scope end timestamps are not serialized against the next dispatch, so an untimed pass
+> bleeds into the previous scope. Remaining UPLOAD-VRAM gaps: Plan Last Frame +1.5, Parse Compressed
+> Blocks +1.3, Stage 1 Parse Frames +0.5, Huffman Weights +0.5; Literals now UPLOAD < VRAM.

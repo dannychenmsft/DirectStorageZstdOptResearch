@@ -1,16 +1,16 @@
 {
- "iterations": 13,
- "accepts": 3,
+ "iterations": 14,
+ "accepts": 4,
  "last": {
-  "id": "exp-2-parse-fwdwin32-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -0.324,
-  "upload_z": -1.48,
-  "time": "2026-12-09T19:15:00"
+  "id": "exp-3-parsewarm-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 1.148,
+  "upload_z": 4.21,
+  "time": "2026-12-09T19:18:57"
  },
- "best_commit": "36ba0f6",
+ "best_commit": "a5dace1",
  "queue": [
-  "exp-3-parsewarm-v1",
+  "exp-1-hufwwarm-v1",
   "exp-4-arena-seqwin64-v2"
  ]
 }

@@ -3483,6 +3483,14 @@ static const uint32_t kzstdgpu_WarmLineShift = 7u;
 static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = 8u;
 static const uint32_t kzstdgpu_SeqRefillWarmMarginBytes = 2u << kzstdgpu_WarmLineShift;
 
+// [Decompress Literals] rolling warm: the lines of a stream a warm round touches (fewer if the stream has fewer than
+// `kzstdgpu_LitWarmRoundLines / kzstdgpu_LitWarmLinesPerLaneMax` warm lanes), and the lead (lines below the stream
+// decoder's refill position) under which the stream gets the next round. The lead covers the warm wave waiting for
+// a round of another stream and the source latency of the round.
+static const uint32_t kzstdgpu_LitWarmRoundLines = 32u;
+static const uint32_t kzstdgpu_LitWarmLinesPerLaneMax = 8u;
+static const uint32_t kzstdgpu_LitWarmMarginLines = 8u;
+
 // Touches every L2 line of the source segments of the wave's first `segmentsPerWave` lanes (`src` in `active`
 // lanes) with a few bursts of `kzstdgpu_WarmLinesPerLane` loads per lane: each lane loads a chunk of that many
 // consecutive lines of one segment, the chunks of all segments dealt to the lanes in order, so the source
@@ -3597,29 +3605,36 @@ static void zstdgpu_WarmSegmentLines_Load(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer
     }
 }
 
-// Issues the loads of round `round` of a lane touching the lines of `src` backward, in the order a decoder of a
-// backward bitstream reads them: lane `lane` of the `laneCnt` lanes sharing the segment touches line
-// `d = (round * kzstdgpu_WarmLinesPerLane + k) * laneCnt + lane` counted from the segment's last line, so the k-th
-// load of a wave requests the next `laneCnt` lines of each segment. The lane touches the first `lineCnt` lines; its
-// other loads read the segment's last dword.
-static void zstdgpu_WarmSegmentLinesBackward_Load(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
-                                                  zstdgpu_OffsetAndSize src,
-                                                  uint32_t lineCnt,
-                                                  uint32_t laneCnt,
-                                                  uint32_t lane,
-                                                  uint32_t round,
-                                                  out uint32_t lines[kzstdgpu_WarmLinesPerLane])
+// Issues the loads of a warm round of a lane touching the lines of `src` backward, in the order a decoder of a
+// backward bitstream reads them: lane `lane` of the `laneCnt` lanes sharing the segment touches the lines
+// `d = lineBase + k * laneCnt + lane` (counted from the segment's last line) below `lineBase + roundLines`, so the
+// k-th load of a wave requests the next `laneCnt` lines of each segment. The lane touches the first `lineCnt` lines;
+// its other loads read the segment's last dword.
+static void zstdgpu_WarmSegmentLinesBackward_LoadRound(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
+                                                       zstdgpu_OffsetAndSize src,
+                                                       uint32_t lineCnt,
+                                                       uint32_t laneCnt,
+                                                       uint32_t lane,
+                                                       uint32_t lineBase,
+                                                       uint32_t roundLines,
+                                                       out uint32_t lines[kzstdgpu_LitWarmLinesPerLaneMax])
 {
     const uint32_t first = src.offs & ~3u;
     const uint32_t lastByte = src.size > 0u ? src.offs + src.size - 1u : src.offs;
     const uint32_t lineLast = lastByte >> kzstdgpu_WarmLineShift;
     const uint32_t lastDword = lastByte & ~3u;
 
-    [unroll] for (uint32_t k = 0; k < kzstdgpu_WarmLinesPerLane; ++k)
+    [unroll] for (uint32_t k = 0; k < kzstdgpu_LitWarmLinesPerLaneMax; ++k)
     {
-        const uint32_t d = (round * kzstdgpu_WarmLinesPerLane + k) * laneCnt + lane;
-        const uint32_t addr = d < lineCnt ? zstdgpu_MaxU32((lineLast - d) << kzstdgpu_WarmLineShift, first) : lastDword;
-        lines[k] = zstdgpu_ByteOffsetLoadU32(buffer, addr);
+        lines[k] = 0u;
+        // Uniform for the lanes of a wave: `laneCnt` and `roundLines` are the same for all streams of the group.
+        ZSTDGPU_BRANCH if (k * laneCnt < roundLines)
+        {
+            const uint32_t r = k * laneCnt + lane;
+            const uint32_t d = lineBase + r;
+            const uint32_t addr = (r < roundLines && d < lineCnt) ? zstdgpu_MaxU32((lineLast - d) << kzstdgpu_WarmLineShift, first) : lastDword;
+            lines[k] = zstdgpu_ByteOffsetLoadU32(buffer, addr);
+        }
     }
 }
 #endif
@@ -3637,6 +3652,7 @@ static inline void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BU
                                                                ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) DecompressedLiterals,
                                                                ZSTDGPU_RW_BUFFER(uint32_t) DecompressedLiteralsAsDwords,
                                                                ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable,
+                                                               ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_WarmCursor,
                                                                uint32_t groupId,
                                                                uint32_t threadId,
                                                                uint32_t htGroupStart,
@@ -3756,9 +3772,11 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
     // The threads from `kzstdgpu_TgSizeX_DecompressLiterals_WarmBase` on, waves of their own that never decode, touch
-    // every line of the group's literal streams so the serial loads of the stream decoders hit the cache. A wave's
-    // load counter is in order, so only the warm waves wait for these loads; the decoders start right after the table
-    // init. The lines are requested in decode order (backward), the last lines of every stream first.
+    // the lines of the group's literal streams just ahead of the stream decoders, so their serial loads hit the cache.
+    // A wave's load counter is in order, so only the warm waves wait for these loads; the decoders start right after
+    // the table init. The lines are requested in decode order (backward), in rounds of `kzstdgpu_LitWarmRoundLines`
+    // lines per stream paced by the refill position each decoder publishes in LDS, so the lines are touched shortly
+    // before they are read rather than evicted by the output traffic in between.
     const bool warmWave = WaveActiveAnyTrue(threadId >= kzstdgpu_TgSizeX_DecompressLiterals_WarmBase);
     const uint32_t warmGroupLiteralStart = (groupId - htGroupStart) * srt.streamsPerGroup;
     const uint32_t warmStreamCnt = htLiteralCount > warmGroupLiteralStart ? zstdgpu_MinU32(htLiteralCount - warmGroupLiteralStart, srt.streamsPerGroup) : 0u;
@@ -3779,8 +3797,6 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
     const uint32_t warmLineCnt = (warmLoadSrc && warmLane < warmLanesPerStream && warmSrc.size > 0u)
                                ? ((warmSrc.offs + warmSrc.size - 1u) >> kzstdgpu_WarmLineShift) - (warmSrc.offs >> kzstdgpu_WarmLineShift) + 1u
                                : 0u;
-    // The number of lines the thread touches: `warmLane`, `warmLane + warmLanesPerStream`, ... below `warmLineCnt`.
-    const uint32_t warmLaneLineCnt = warmLineCnt > warmLane ? (warmLineCnt - 1u - warmLane) / warmLanesPerStream + 1u : 0u;
 #endif
 
     //
@@ -3806,6 +3822,15 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
     );
 
     GroupMemoryBarrierWithGroupSync();
+
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
+    // The PreInit region is free from here on. `GS_PreInit + i` holds the refill position the decoder of stream `i` of
+    // the group publishes (the lowest byte offset it fetched, decreasing), 0 once it is done with the stream.
+    ZSTDGPU_BRANCH if (warmLoadSrc && warmLane == 0u)
+    {
+        zstdgpu_LdsStoreU32(GS_PreInit + warmStream, (warmSrc.offs + warmSrc.size - 1u) & ~7u);
+    }
+#endif
 
     const uint32_t stateCnt = zstdgpu_LdsLoadU32(GS_RankIndex + bitsMax);
     const uint32_t statePairCnt = stateCnt >> 1u;
@@ -3840,13 +3865,28 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
     uint32_t warmLaneOr = 0u;
     ZSTDGPU_BRANCH if (warmWave)
     {
-        ZSTDGPU_LOOP for (uint32_t warmRound = 0u; warmRound * kzstdgpu_WarmLinesPerLane < warmLaneLineCnt; ++warmRound)
+        const uint32_t warmLineLast = (warmSrc.offs + warmSrc.size - 1u) >> kzstdgpu_WarmLineShift;
+        const uint32_t warmRoundLines = zstdgpu_MinU32(kzstdgpu_LitWarmRoundLines, kzstdgpu_LitWarmLinesPerLaneMax * warmLanesPerStream);
+        // The lines `[0, warmFront)` (counted from the stream's last line) are warmed.
+        uint32_t warmFront = 0u;
+        ZSTDGPU_LOOP while (warmFront < warmLineCnt)
         {
-            uint32_t warmLines[kzstdgpu_WarmLinesPerLane];
-            zstdgpu_WarmSegmentLinesBackward_Load(srt.inCompressedData, warmSrc, warmLineCnt, warmLanesPerStream, warmLane, warmRound, warmLines);
-            [unroll] for (uint32_t warmLine = 0; warmLine < kzstdgpu_WarmLinesPerLane; ++warmLine)
+            // Makes each iteration read the position the decoder published since the last one.
+            GroupMemoryBarrier();
+            const uint32_t warmCursor = zstdgpu_LdsLoadU32(GS_PreInit + warmStream);
+            if (warmCursor == 0u)
             {
-                warmLaneOr |= warmLines[warmLine];
+                warmFront = warmLineCnt;
+            }
+            else if (warmFront < warmLineLast - (warmCursor >> kzstdgpu_WarmLineShift) + kzstdgpu_LitWarmMarginLines)
+            {
+                uint32_t warmLines[kzstdgpu_LitWarmLinesPerLaneMax];
+                zstdgpu_WarmSegmentLinesBackward_LoadRound(srt.inCompressedData, warmSrc, warmLineCnt, warmLanesPerStream, warmLane, warmFront, warmRoundLines, warmLines);
+                [unroll] for (uint32_t warmLine = 0; warmLine < kzstdgpu_LitWarmLinesPerLaneMax; ++warmLine)
+                {
+                    warmLaneOr |= warmLines[warmLine];
+                }
+                warmFront += warmRoundLines;
             }
         }
     }
@@ -3861,6 +3901,7 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
         srt.inoutDecompressedLiterals,
         srt.inoutDecompressedLiterals_Dwords,
         GS_HuffmanTable,
+        GS_PreInit,
         groupId,
         threadId,
         htGroupStart,
@@ -3889,6 +3930,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
                                                  ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) DecompressedLiterals,
                                                  ZSTDGPU_RW_BUFFER(uint32_t) DecompressedLiteralsAsDwords,
                                                  ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable,
+                                                 ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_WarmCursor,
                                                  uint32_t groupId,
                                                  uint32_t threadId,
                                                  uint32_t htGroupStart,
@@ -3903,6 +3945,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
     // single-threaded and ignores them, so silence the unused-parameter warnings there only.
     ZSTDGPU_UNUSED(threadId);
     ZSTDGPU_UNUSED(tgSize);
+    ZSTDGPU_UNUSED(GS_WarmCursor);
     #endif
     //
     // The start of decompression of Huffman-compressed literals
@@ -3963,6 +4006,10 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
 
             state = zstdgpu_HuffmanStream_GetFromFetched(stream);
             zstdgpu_HuffmanStream_ConditionalFetch(stream); // place to maximize instructions overlapping the fetch
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
+            // Publishes the refill position to the warm waves, see `zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals`.
+            zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, stream.lastByteOffset);
+#endif
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
             dword |= symbol << 24;
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
@@ -3980,6 +4027,10 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
             zstdgpu_HuffmanStream_ConditionalFetch(stream);
         }
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
+        // Done: the warm waves stop warming the stream.
+        zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, 0u);
+#endif
     }
 }
 

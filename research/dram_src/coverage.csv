@@ -41,3 +41,4 @@ exp-2-stage0-wfswalk3-v1,warm,stage0-count,REJECT,-2.326
 exp-4-seqarena-nextdw2-v1,dep-chain,sequences-arena,REJECT,-1.479
 exp-3-cbwarm-v1,warm,stage1-collect/pcb,REJECT,-3.459
 exp-4-pcb-onejump-v1,dep-chain,parse-compressed-blocks,REJECT,-1.717
+exp-2-seq-refillwarm-v1,deep-prefetch,sequences,ACCEPT,3.606

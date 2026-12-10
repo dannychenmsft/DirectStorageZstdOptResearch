@@ -1,13 +1,17 @@
 {
- "iterations": 42,
- "accepts": 10,
+ "iterations": 43,
+ "accepts": 11,
  "last": {
-  "id": "exp-4-pcb-onejump-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -1.717,
-  "upload_z": -0.88,
-  "time": "2026-12-09T21:08:26"
+  "id": "exp-2-seq-refillwarm-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 3.606,
+  "upload_z": 4.65,
+  "time": "2026-12-09T21:29:44"
  },
- "best_commit": "bef5c04",
- "queue": []
+ "best_commit": "3e97809",
+ "queue": [
+  "exp-1-litwarmwave-v1",
+  "exp-3-pcblitwarm-v1",
+  "exp-4-litwarm-budget-v1"
+ ]
 }

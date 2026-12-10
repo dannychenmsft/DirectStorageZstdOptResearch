@@ -1146,3 +1146,22 @@ A/B. Re-measured at full clocks (6 alternating sessions, 4 runs, UPLOAD/VRAM ms 
 The penalty GROWS with batch size (more concurrent waves => source fetch becomes throughput/latency-limited across the
 link), and Decompress Literals is the dominant target (~half the session gap at b128). eval.py now uses --runs 4,
 --sessions 8 (the rep b128 A/B is ~12 s per source at runs 2).
+
+## exp-2-seq-refillwarm-v1 — Decompress Sequences: per-wave refill warm rounds (32 lines/stream ahead of the refill cursor, waited once per round after the flush)  [ACCEPT]
+
+- time 2026-12-09T21:29:44, explorer `exp-2`, class `deep-prefetch`, stage `sequences`, on best `f43bfe9`
+- hypothesis: On rep_list b128 a batch's ~288 sequence streams are decoded by only ~10 groups, so the batch time is set by the longest streams (~11k sequences, ~28 KB / ~220 lines of bitstream). The prologue whole-segment warm fetches every line up front, but each batch then writes ~8 MB of sequences through the 8 MB L2 over ~5 ms, so lines a long stream reaches late are evicted again and each 128 B line crossing becomes a serial PCIe miss on the refill (the UPLOAD-VRAM gap of 5.8 ms/session works out to ~1 us per line of the longest stream, about one PCIe RTT minus a VRAM miss, and grows at b512 where more writes go through L2).
+- verdict: **ACCEPT** — UPLOAD source passes +3.61% Z 4.6 (session +2.77%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 216.6 | 210.6 | +2.77% | 0.61% | 4.4 |
+| UPLOAD Stage 2 | 213.6 | 207.7 | +2.81% | 0.62% | 4.4 |
+| UPLOAD Source passes | 161.1 | 155.5 | +3.61% | 0.75% | 4.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 131.9 | 126.3 | +4.40% | 0.91% | 4.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.4 | 55.2 | +0.39% | 0.48% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Literals | 22.6 | 22.7 | -0.31% | 0.46% | -0.7 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.23% | 0.38% | -0.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.51% | 0.46% | -1.1 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -1.17% | 5.43% | -0.2 |
+| VRAM Session | 199.5 | 199.8 | -0.16% | 0.50% | -0.3 |

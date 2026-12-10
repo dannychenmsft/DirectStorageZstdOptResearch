@@ -1056,8 +1056,10 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             context->DecompressSequences_StreamsPerGroup = 1;
             // Batches with more compressed blocks than the FSE arena holds switch to the arena-backed multi-stream
             // kernel, which bounds their FSE table memory and outpaces the single-stream kernel at that size.
-            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_4_LdsOutCache_32);
-            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
+            // 16 streams per group rather than 32: the streams of a wave decode in lockstep, so each step waits for
+            // the slowest of its streams' loads, and a batch of a few hundred streams spreads over twice the groups.
+            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_8_LdsOutCache_64);
+            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 8u;
             context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }

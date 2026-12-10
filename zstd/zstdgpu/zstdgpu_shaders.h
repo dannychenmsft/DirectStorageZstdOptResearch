@@ -3478,10 +3478,11 @@ static const uint32_t kzstdgpu_WarmLinesPerLane = 16u;
 static const uint32_t kzstdgpu_WarmLineShift = 7u;
 
 // [Decompress Sequences] refill warm rounds: the lines each lane touches per round, and the warmed lead (bytes
-// below a stream's refill position) under which a stream asks for the next round. The wave waits for each round,
-// so the lead only has to cover one decode phase, which typically reads well under 256 bytes of a stream.
+// below a stream's refill position) under which a stream asks for the next round, per sequence of a decode phase.
+// The wave waits for each round, so the lead only has to cover one decode phase, which typically reads well under
+// 8 bytes per sequence of a stream (256 bytes for a 32-sequence phase).
 static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = 8u;
-static const uint32_t kzstdgpu_SeqRefillWarmMarginBytes = 2u << kzstdgpu_WarmLineShift;
+static const uint32_t kzstdgpu_SeqRefillWarmMarginBytesPerSeq = 8u;
 
 // [Decompress Literals] rolling warm: the lines of a stream a warm round touches (fewer if the stream has fewer than
 // `kzstdgpu_LitWarmRoundLines / kzstdgpu_LitWarmLinesPerLaneMax` warm lanes), and the lead (lines below the stream
@@ -5119,13 +5120,14 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             }
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
-            // Refill warm round: once a stream still decoding is within `kzstdgpu_SeqRefillWarmMarginBytes` of the
-            // end of its warmed lines, the whole wave touches the next `lanesPerStream * kzstdgpu_SeqRefillWarmLinesPerLane`
-            // lines below every stream's refill position, each lane `kzstdgpu_SeqRefillWarmLinesPerLane` lines of one
+            // Refill warm round: once a stream still decoding is within one decode phase's lead (`cacheDwordsPerStream`
+            // times `kzstdgpu_SeqRefillWarmMarginBytesPerSeq` bytes) of the end of its warmed lines, the whole wave
+            // touches the next `lanesPerStream * kzstdgpu_SeqRefillWarmLinesPerLane` lines below every stream's refill
+            // position, each lane `kzstdgpu_SeqRefillWarmLinesPerLane` lines of one
             // stream. The wave then waits for a single round trip per round, after the flush below, rather than for one
             // per line crossed by any of its streams. Every load reads bytes of the segment of the stream it warms.
             const bool refillWarmRound = WaveActiveAnyTrue(seqIdx < seqIdxEnd && refillWarmLow > refillFloor &&
-                                                           bitBuffer.lastByteOffset < refillWarmLow + kzstdgpu_SeqRefillWarmMarginBytes);
+                                                           bitBuffer.lastByteOffset < refillWarmLow + cacheDwordsPerStream * kzstdgpu_SeqRefillWarmMarginBytesPerSeq);
             uint32_t refillWarmLines[kzstdgpu_SeqRefillWarmLinesPerLane];
             [unroll] for (uint32_t k = 0; k < kzstdgpu_SeqRefillWarmLinesPerLane; ++k)
                 refillWarmLines[k] = 0u;

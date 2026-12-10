@@ -250,3 +250,33 @@ GATE FAIL fuzz-whole: rc=1
 > Parse Frames Count Blocks +1.8, untimed remainder incl. single-thread Plan Last Frame +3.3); Stage 1
 > +2.5 (Parse Compressed Blocks +1.8, Parse Frames +0.6); Literals +3; Huffman Weights +0.8; Sequences
 > level. Serial block-header walks (dependent chains over the source) are the next target.
+
+## exp-3-hufring8-v2 — Huffman literal decode: 8-entry register ring per stream, refilled by one 4 x buffer_load_b64 fetch set per 16-literal trip, issued at trip start and merged at trip end (v1 + correctness fix)  [REJECT]
+
+- time 2026-12-09T19:03:48, explorer `exp-3`, class `huf-prefetch`, stage `literals`, on best `007220e`
+- hypothesis: In the fused InitHuffmanTableAndDecompressLiterals kernel, the baseline fetches the next U64 only 1-4 literals before the swap that needs it. Each refill therefore exposes most of an L2 round trip (on both heaps after litwarm), and with ~4 active lanes per wave nothing else hides it. Holding up to 8 U64s below data0 in registers and fetching them one 16-literal trip ahead removes these waits.
+- verdict: **REJECT** — UPLOAD -0.41% Z -1.6 (needs >= 1.0% and Z >= 3.0)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 686.2 | 689.0 | -0.41% | 0.25% | -1.6 |
+| UPLOAD Stage 2 | 643.8 | 646.8 | -0.47% | 0.29% | -1.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 327.0 | 326.9 | +0.04% | 0.24% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 220.4 | 220.9 | -0.20% | 0.28% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 61.3 | 64.2 | -4.56% | 0.57% | -8.4 |
+| UPLOAD Stage 1 | 22.3 | 22.3 | +0.21% | 1.02% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.6 | -0.19% | 0.45% | -0.4 |
+| UPLOAD Stage 0 | 15.3 | 15.2 | +0.42% | 0.27% | 1.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.7 | 9.7 | -0.01% | 0.37% | -0.0 |
+| UPLOAD Stage 0 :: Parse Frames | 4.5 | 4.7 | -3.53% | 1.13% | -3.2 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 4.1 | +0.67% | 5.81% | 0.1 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.14% | 0.32% | -0.5 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | -0.16% | 0.45% | -0.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.1 | -1.18% | 0.27% | -4.4 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.78% | 0.33% | 2.4 |
+| VRAM Session | 719.8 | 688.5 | +4.22% | 2.81% | 1.4 |
+
+> **Evaluator note (exp-3-hufring8-v2).** Gate PASS, UPLOAD -0.41% Z -1.6; Literals 61.3 -> 64.2 ms
+> UPLOAD, 61.2 -> 65.4 VRAM (VGPR 32 -> 71). Second register-ring loss (after exp-2's arena window):
+> once the warm burst makes source lines L2-resident, occupancy is what hides L2 latency; per-lane
+> register rings that double VGPRs lose. exp-3 reassigned to Parse Compressed Blocks / Huffman Weights.

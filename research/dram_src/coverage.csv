@@ -7,3 +7,4 @@ exp-1-litwarm64-v1,warm,literals,ACCEPT,1.509
 exp-2-arena-srcwin64-v1,deep-prefetch,sequences,REJECT,-2.824
 exp-4-arena-seqwin64-v1,stage,sequences,REJECT,
 exp-3-hufring8-v1,huf-prefetch,literals,REJECT,
+exp-3-hufring8-v2,huf-prefetch,literals,REJECT,-0.415

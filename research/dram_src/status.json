@@ -1,13 +1,13 @@
 {
- "iterations": 8,
+ "iterations": 9,
  "accepts": 2,
  "last": {
-  "id": "exp-3-hufring8-v1",
+  "id": "exp-3-hufring8-v2",
   "verdict": "REJECT",
-  "upload_speedup_pct": null,
-  "upload_z": null,
-  "time": "2026-12-09T18:59:38"
+  "upload_speedup_pct": -0.415,
+  "upload_z": -1.64,
+  "time": "2026-12-09T19:03:48"
  },
- "best_commit": "7636659",
+ "best_commit": "007220e",
  "queue": []
 }

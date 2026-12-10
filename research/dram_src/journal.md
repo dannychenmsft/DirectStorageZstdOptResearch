@@ -2541,3 +2541,6 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 | 1.7 | 1.7 | -0.89% | 5.39% | -0.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.59% | 4.47% | -0.1 |
 | VRAM Session | 57.3 | 56.6 | +1.07% | 1.87% | 0.6 |
+### Confirmation (6 sessions x 3 runs, rep b128, prev = seqpackedsum)
+- exseq-startbitmap-v1: ES 0.989 UPLOAD / 1.051 VRAM (se 3.2%); eval 1.009 / 0.996. Mean ~1.01 -> not shown not-slower: REJECT.
+- resumefold-v1 (host-only barrier fold): session 0.991 UPLOAD / 0.997 VRAM (se 0.5%); eval 1.005 / 0.956. Neutral-to-slightly-faster (~0.5%), but it removes synchronization on the frame-resume path, which the rep corpus does not exercise and zstdgpu_tests (resume tests) cannot run here (no DSTESTPC_CONTENT). REJECT on risk: re-propose only with resume-test evidence.

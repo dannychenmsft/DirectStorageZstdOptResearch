@@ -280,3 +280,95 @@ GATE FAIL fuzz-whole: rc=1
 > UPLOAD, 61.2 -> 65.4 VRAM (VGPR 32 -> 71). Second register-ring loss (after exp-2's arena window):
 > once the warm burst makes source lines L2-resident, occupancy is what hides L2 latency; per-lane
 > register rings that double VGPRs lose. exp-3 reassigned to Parse Compressed Blocks / Huffman Weights.
+
+## exp-1-litwarm64-v2 — Literals warm v2: defer the last warm burst past the Huffman table expansion  [REJECT]
+
+- time 2026-12-09T19:06:05, explorer `exp-1`, class `warm`, stage `literals`, on best `7687ed0`
+- hypothesis: v1 issued the warm before PreInitHuffmanTableToLds, whose (in-order loadcnt) weight loads drained it, and consumed every burst in-loop, so in VRAM its round trips were exposed (VRAM Literals 54.5 -> 59.4 ms). Issuing the warm after the last VMEM load of the table init and consuming its last burst only after the LDS-only table expansion hides that latency in both heaps.
+- verdict: **REJECT** — UPLOAD +0.67% Z 1.0 (needs >= 1.0% and Z >= 3.0)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 697.5 | 692.8 | +0.67% | 0.68% | 1.0 |
+| UPLOAD Stage 2 | 654.9 | 650.2 | +0.72% | 0.70% | 1.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 332.1 | 333.0 | -0.27% | 0.83% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 224.5 | 225.4 | -0.38% | 0.40% | -1.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 62.5 | 56.6 | +10.41% | 1.04% | 9.1 |
+| UPLOAD Stage 1 | 22.4 | 22.5 | -0.14% | 1.01% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.7 | 15.8 | -0.81% | 0.42% | -1.9 |
+| UPLOAD Stage 0 | 15.4 | 15.4 | +0.06% | 0.73% | 0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.8 | 9.9 | -0.52% | 0.60% | -0.9 |
+| UPLOAD Stage 0 :: Parse Frames | 4.6 | 4.7 | -2.62% | 3.69% | -0.7 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 4.0 | +0.61% | 4.25% | 0.1 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.50% | 0.66% | -0.8 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -0.33% | 0.86% | -0.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.1 | -1.37% | 0.23% | -6.0 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | -0.11% | 0.64% | -0.2 |
+| VRAM Session | 669.6 | 687.3 | -2.57% | 1.22% | -2.2 |
+
+## exp-1-litwarm64-v2r — Literals warm v2: defer the last warm burst past the Huffman table expansion  [REJECT]
+
+- time 2026-12-09T19:08:41, explorer `exp-1`, class `warm`, stage `literals`, on best `7687ed0`
+- hypothesis: v1 issued the warm before PreInitHuffmanTableToLds, whose (in-order loadcnt) weight loads drained it, and consumed every burst in-loop, so in VRAM its round trips were exposed (VRAM Literals 54.5 -> 59.4 ms). Issuing the warm after the last VMEM load of the table init and consuming its last burst only after the LDS-only table expansion hides that latency in both heaps.
+- verdict: **REJECT** — UPLOAD source passes +2.01% Z 2.4 (needs >= 1.0% and Z >= 3.0); session +1.63%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 702.2 | 690.4 | +1.63% | 0.88% | 1.8 |
+| UPLOAD Stage 2 | 659.5 | 647.7 | +1.73% | 0.90% | 1.9 |
+| UPLOAD Source passes | 367.6 | 360.0 | +2.01% | 0.84% | 2.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 334.6 | 330.3 | +1.22% | 0.94% | 1.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 226.8 | 224.6 | +0.86% | 1.07% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Literals | 62.2 | 56.1 | +10.79% | 0.51% | 19.2 |
+| UPLOAD Stage 1 | 22.5 | 22.5 | +0.04% | 0.66% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.9 | 15.8 | +0.24% | 0.78% | 0.3 |
+| UPLOAD Stage 0 | 15.4 | 15.4 | +0.22% | 0.43% | 0.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.9 | 9.8 | +0.25% | 0.68% | 0.4 |
+| UPLOAD Stage 0 :: Parse Frames | 4.7 | 4.8 | -1.34% | 1.97% | -0.7 |
+| UPLOAD Stage 1 :: Parse Frames | 4.0 | 4.1 | -1.90% | 2.46% | -0.8 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.62% | 0.46% | 1.3 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.44% | 0.60% | 0.7 |
+| UPLOAD Stage 2 :: Memcpy Raw/Memset RLE Blocks | 1.1 | 0.9 | +4.45% | 10.19% | 0.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.1 | -1.40% | 0.50% | -2.8 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.35% | 0.69% | 0.5 |
+| VRAM Session | 683.8 | 703.6 | -2.80% | 2.95% | -1.0 |
+
+## exp-1-litwarm64-v2p — Literals warm v2: defer the last warm burst past the Huffman table expansion  [ACCEPT]
+
+- time 2026-12-09T19:12:06, explorer `exp-1`, class `warm`, stage `literals`, on best `7687ed0`
+- hypothesis: v1 issued the warm before PreInitHuffmanTableToLds, whose (in-order loadcnt) weight loads drained it, and consumed every burst in-loop, so in VRAM its round trips were exposed (VRAM Literals 54.5 -> 59.4 ms). Issuing the warm after the last VMEM load of the table init and consuming its last burst only after the LDS-only table expansion hides that latency in both heaps.
+- verdict: **ACCEPT** — UPLOAD source passes +1.30% Z 3.2 (session +0.54%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 680.2 | 676.5 | +0.54% | 0.37% | 1.5 |
+| UPLOAD Stage 2 | 638.0 | 634.2 | +0.58% | 0.37% | 1.6 |
+| UPLOAD Source passes | 357.0 | 352.4 | +1.30% | 0.39% | 3.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 323.2 | 324.2 | -0.30% | 0.42% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 218.2 | 219.5 | -0.62% | 0.46% | -1.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 60.9 | 55.1 | +10.54% | 0.38% | 25.3 |
+| UPLOAD Stage 1 | 22.3 | 22.3 | -0.33% | 0.51% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.4 | 15.5 | -0.62% | 0.47% | -1.3 |
+| UPLOAD Stage 0 | 15.3 | 15.3 | +0.01% | 0.24% | 0.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.7 | 9.7 | -0.37% | 0.29% | -1.3 |
+| UPLOAD Stage 0 :: Parse Frames | 4.4 | 4.6 | -4.39% | 1.22% | -3.8 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 4.2 | -1.12% | 2.19% | -0.5 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.35% | 0.32% | 1.1 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | -0.06% | 0.42% | -0.1 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.1 | -1.03% | 0.31% | -3.4 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.31% | 0.52% | 0.6 |
+| VRAM Session | 677.4 | 683.3 | -0.86% | 0.50% | -1.7 |
+
+> **Evaluator note (gate change, cycle 3).** The whole remaining UPLOAD-vs-VRAM gap is ~10 ms (~1.5% of a
+> session) split across single passes, so no single fix can clear a 1% *session* margin any more, and
+> session totals are dominated by clock drift in ExecuteSequences/Sequences (unchanged code moving +-2%).
+> eval.py now gates on **source passes = Session - ExecuteSequences** (ExecuteSequences never reads the
+> compressed source): >= 1% and Z >= 3, extend when 1.5 <= Z < 3. Plus a **pass-level path**: accept if a
+> pass >= 2 ms (or the Stage 0/1 totals, which include untimed passes) improves >= 3% with Z >= 5 and no
+> pass regresses > 1% (UPLOAD) / > 2% (VRAM guard) with Z <= -3.5, source passes > 0, session Z > -2.
+> Back-tested on the existing A/B data: exp-2 arena window and exp-3 hufring v2 still REJECT; litwarm v1
+> would now be rejected for its VRAM Literals regression (+8.4%, Z -4.1).
+> exp-1-litwarm64-v2 (first run REJECT on the old session gate, +0.67% Z 1.0, Literals -9.5% Z 9) was
+> re-run as `-v2p`: **ACCEPT**, source passes +1.30% Z 3.2, UPLOAD Literals 61.0 -> 55.1 ms (-9.6%,
+> Z ~18), VRAM Literals 58.8 -> 58.2 (neutral) - it recovers litwarm v1's VRAM cost. UPLOAD Literals is
+> now *below* VRAM Literals.

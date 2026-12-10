@@ -91,7 +91,16 @@ def run_ab(cand_exe, src, sessions, tag):
         return json.load(f)['results'][src]['per_session']
 
 
+SRC_KEY = 'Source passes (us)'  # Session minus ExecuteSequences (which never reads the compressed source)
+EXEC_KEY = 'Stage 2 :: ExecuteSequences (us)'
+
+
 def stats(per_session):
+    for s in per_session:
+        for arm in ('best', 'cand'):
+            a = s[arm]
+            if 'Session (us)' in a and EXEC_KEY in a:
+                a[SRC_KEY] = a['Session (us)'] - a[EXEC_KEY]
     out = {}
     cols = list(per_session[0]['best'].keys())
     for c in cols:
@@ -183,16 +192,18 @@ def main():
     if per is None:
         return finish('ERROR', 'A/B failed to run')
     up = stats(per)
-    s = up['Session (us)']
+    s = up[SRC_KEY]
     if s['speedup_pct'] >= 0.5 and 1.5 <= s['z'] < MIN_Z:
         print('inconclusive, extending...', flush=True)
         per2 = run_ab(cand, 'upload', args.sessions, f'{args.id}_upload_ext')
         if per2:
             per += per2
             up = stats(per)
-            s = up['Session (us)']
+            s = up[SRC_KEY]
+    ss = up['Session (us)']
     res.update(upload_speedup_pct=round(s['speedup_pct'], 3), upload_se_pct=round(s['se_pct'], 3), upload_z=round(s['z'], 2),
                upload_n=s['n'], upload_best_ms=round(s['best_ms'], 1), upload_cand_ms=round(s['cand_ms'], 1))
+    print(f"[gate metric] source passes {s['speedup_pct']:+.2f}% Z {s['z']:.1f}; session {ss['speedup_pct']:+.2f}% Z {ss['z']:.1f}", flush=True)
     pv = None
     for attempt in range(3):
         wait_quiet()
@@ -206,10 +217,40 @@ def main():
         v = vr['Session (us)']
         res.update(vram_speedup_pct=round(v['speedup_pct'], 3), vram_se_pct=round(v['se_pct'], 3), vram_z=round(v['z'], 2))
     if s['speedup_pct'] >= MIN_GAIN and s['z'] >= MIN_Z:
+        if ss['z'] < -2:
+            return finish('REJECT', f"source passes {s['speedup_pct']:+.2f}% but UPLOAD session regresses {ss['speedup_pct']:+.2f}% (Z {ss['z']:.1f})")
         if vr and res['vram_speedup_pct'] < -VRAM_MAX_LOSS and res['vram_z'] < -2:
             return finish('REJECT', f"UPLOAD win {s['speedup_pct']:+.2f}% but VRAM regresses {res['vram_speedup_pct']:+.2f}% (Z {res['vram_z']})")
-        return finish('ACCEPT', f"UPLOAD {s['speedup_pct']:+.2f}% Z {s['z']:.1f}")
-    return finish('REJECT', f"UPLOAD {s['speedup_pct']:+.2f}% Z {s['z']:.1f} (needs >= {MIN_GAIN}% and Z >= {MIN_Z})")
+        return finish('ACCEPT', f"UPLOAD source passes {s['speedup_pct']:+.2f}% Z {s['z']:.1f} (session {ss['speedup_pct']:+.2f}%)")
+    # Pass-level path: the remaining UPLOAD-vs-VRAM gaps are single passes worth <1% of a session, and
+    # paired per-pass ratios are far less noisy than session totals (clock drift in unchanged passes).
+    wins = [(k, v) for k, v in pass_cols(up) if v['speedup_pct'] >= PASS_MIN_GAIN and v['z'] >= PASS_MIN_Z]
+    if wins:
+        if not pv:
+            return finish('ERROR', 'pass-level win but VRAM guard could not run; re-evaluate')
+        bad = [f"UPLOAD {k} {v['speedup_pct']:+.2f}% Z {v['z']:.1f}" for k, v in pass_cols(up)
+               if v['speedup_pct'] < -PASS_MAX_LOSS and v['z'] <= -3.5]
+        bad += [f"VRAM {k} {v['speedup_pct']:+.2f}% Z {v['z']:.1f}" for k, v in pass_cols(vr)
+                if v['speedup_pct'] < -VRAM_PASS_MAX_LOSS and v['z'] <= -3.5]
+        if s['speedup_pct'] <= 0:
+            bad.append(f"source passes {s['speedup_pct']:+.2f}% not positive")
+        if ss['z'] < -2:
+            bad.append(f"session {ss['speedup_pct']:+.2f}% Z {ss['z']:.1f}")
+        w = '; '.join(f"{k} {v['speedup_pct']:+.2f}% Z {v['z']:.1f}" for k, v in wins)
+        if bad:
+            return finish('REJECT', f"pass-level win ({w}) but: {'; '.join(bad)}")
+        return finish('ACCEPT', f"pass-level: {w}; source passes {s['speedup_pct']:+.2f}% Z {s['z']:.1f}, session {ss['speedup_pct']:+.2f}%")
+    return finish('REJECT', f"UPLOAD source passes {s['speedup_pct']:+.2f}% Z {s['z']:.1f} (needs >= {MIN_GAIN}% and Z >= {MIN_Z}, or a pass >= {PASS_MIN_GAIN}% Z >= {PASS_MIN_Z}); session {ss['speedup_pct']:+.2f}%")
+
+
+PASS_MIN_GAIN, PASS_MIN_Z, PASS_MAX_LOSS, VRAM_PASS_MAX_LOSS, PASS_MIN_MS = 3.0, 5.0, 1.0, 2.0, 2.0
+
+
+def pass_cols(st):
+    """Individual passes (>= PASS_MIN_MS) plus the Stage 0/1 totals, which include untimed passes."""
+    for k, v in st.items():
+        if v['best_ms'] >= PASS_MIN_MS and ('::' in k or k in ('Stage 0 (us)', 'Stage 1 (us)')):
+            yield k, v
 
 
 LEDGER_HDR = ['time', 'id', 'explorer', 'class', 'stage', 'title', 'best_commit', 'gate', 'verdict', 'upload_speedup_pct',

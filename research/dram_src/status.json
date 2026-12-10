@@ -1,13 +1,17 @@
 {
- "iterations": 9,
- "accepts": 2,
+ "iterations": 12,
+ "accepts": 3,
  "last": {
-  "id": "exp-3-hufring8-v2",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -0.415,
-  "upload_z": -1.64,
-  "time": "2026-12-09T19:03:48"
+  "id": "exp-1-litwarm64-v2p",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 1.298,
+  "upload_z": 3.25,
+  "time": "2026-12-09T19:12:06"
  },
- "best_commit": "007220e",
- "queue": []
+ "best_commit": "db4829a",
+ "queue": [
+  "exp-2-parse-fwdwin32-v1",
+  "exp-3-parsewarm-v1",
+  "exp-4-arena-seqwin64-v2"
+ ]
 }

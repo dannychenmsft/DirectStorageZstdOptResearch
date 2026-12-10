@@ -1241,3 +1241,14 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.13% | 0.53% | 0.2 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.3 | 1.1 | +11.52% | 4.29% | 2.4 |
 | VRAM Session | 202.4 | 200.5 | +0.97% | 0.55% | 1.7 |
+
+## Gap re-measure after litwarmwave-v2 (83df5ca), full clocks, 6 sessions x 4 runs, UPLOAD/VRAM ratio
+
+| batch | Session | Literals | Sequences | Stage 0 | PCB | HufW |
+|---|---|---|---|---|---|---|
+| b32  | 551.1/534.5 = 1.031 | 50.1/46.6 = 1.073 | 338.5/330.4 = 1.025 | 2.66/2.21 | 4.39/3.85 | 3.12/2.83 |
+| b128 | 201.3/196.2 = 1.026 | 17.9/15.2 = 1.174 | 122.6/121.0 = 1.013 | 0.56/0.52 | 1.36/1.18 | 0.68/0.60 |
+| b512 | 80.7/78.1 = 1.034 | 9.6/8.1 = 1.189 | 47.0/46.6 = 1.007 | 0.17/0.14 | 0.45/0.40 | 0.20/0.18 |
+
+b128 session gap +3.2% -> +2.6%. Residual: b32 dominated by Sequences (+8 ms), b128/b512 by Literals (+2.6 / +1.5 ms).
+exp-4 VRAM staging-copy for literals: dropped as redundant with rolling warm (no measurement).

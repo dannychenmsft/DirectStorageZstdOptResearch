@@ -18,16 +18,18 @@
 
 #include "../srt_headers/ZstdGpuSrt_ExecuteSequences.h"
 
+groupshared uint32_t Lds[kzstdgpu_ExecuteSequences_LdsSize];
+#define ZSTDGPU_LDS Lds
+#include "../zstdgpu_lds_hlsl.h"
+
 [RootSignature(ZSTDGPU_SRT_RS_ExecuteSequences)]
-[numthreads(MAX_COPY_SIZE, 1, 1)]
+// Two waves per group: the first executes the frame's sequences, the second warms the lines they read.
+// Waves past them (when the GPU wave is narrower than 'MAX_COPY_SIZE') retire in zstdgpu_ShaderEntry_ExecuteSequences.
+[numthreads(MAX_COPY_SIZE * 2, 1, 1)]
 void main(uint groupId : SV_GroupId, uint i : SV_GroupThreadId)
 {
-    // Retire redundant waves (just recomputing the same result) when the GPU wave is narrower than the group.
-    if (i >= WaveGetLaneCount())
-        return;
-
     zstdgpu_ExecuteSequences_SRT srt;
     zstdgpu_Srt_Fill(srt);
 
-    zstdgpu_ShaderEntry_ExecuteSequences(srt, groupId);
+    zstdgpu_ShaderEntry_ExecuteSequences(srt, groupId, i);
 }

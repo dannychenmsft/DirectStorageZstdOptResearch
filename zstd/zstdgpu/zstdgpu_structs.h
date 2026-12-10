@@ -226,6 +226,14 @@
 #   endif
 #endif
 
+#ifndef ZSTDGPU_UNROLL
+#   ifdef __hlsl_dx_compiler
+#      define ZSTDGPU_UNROLL [unroll]
+#   else
+#      define ZSTDGPU_UNROLL
+#   endif
+#endif
+
 static const uint32_t kzstdgpu_MaxCount_ThreadGroupsPerDimensionLog2 = 15;
 
 static const uint32_t kzstdgpu_MaxCount_BlockSizeBits   = 17u;
@@ -476,13 +484,13 @@ static const uint32_t kzstdgpu_FseRleTableCount = 256;
 
 // A slot holds the LL, OF and ML tables of each of its streams, `StreamDwCount` dwords per stream:
 // stream `i` of a slot owns dwords `[i * StreamDwCount, (i + 1) * StreamDwCount)`, with each table
-// at its `StreamOffset<Type>`.
+// at its `StreamOffset<Type>`. Its elements are packed by `zstdgpu_PackSeqArenaElem`, not `zstdgpu_PackFseElem`.
 static const uint32_t kzstdgpu_FseArena_StreamOffsetLLen = 0;
 static const uint32_t kzstdgpu_FseArena_StreamOffsetOffs = kzstdgpu_FseElemMaxCount_LLen;
 static const uint32_t kzstdgpu_FseArena_StreamOffsetMLen = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs;
 static const uint32_t kzstdgpu_FseArena_StreamDwCount    = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs + kzstdgpu_FseElemMaxCount_MLen;
 // Stream counts are multiples of 64, so the arena splits into whole slots for any power-of-two streams-per-group
-// up to 64 (the arena-backed kernel decodes 32 streams per group).
+// up to 64 (the arena-backed kernel decodes 2 to 32 streams per group).
 static const uint32_t kzstdgpu_FseArena_StreamAlign      = 64;
 // Smallest arena capacity: 384 groups of 32 streams, 8 per multiprocessor of a 48-SM GPU.
 static const uint32_t kzstdgpu_FseArena_MinStreamCapacity = 12288;
@@ -735,6 +743,7 @@ typedef struct uint32_t4
 {
     uint32_t x, y, z, w;
 } uint32_t4;
+static inline void GroupMemoryBarrier(void) { }
 static inline void GroupMemoryBarrierWithGroupSync(void) { }
 static inline void DeviceMemoryBarrierWithGroupSync(void) { }
 static inline void AllMemoryBarrierWithGroupSync(void) { }
@@ -857,6 +866,26 @@ static inline uint32_t zstdgpu_FindFirstBitLoU32(uint32_t v)
     uint32_t found = _BitScanForward(&index, v);
     ZSTDGPU_ASSERT(0 != found);
     return (uint32_t)index;
+#endif
+}
+
+// Like HLSL firstbitlow: returns ~0u for an input of 0.
+static inline uint32_t zstdgpu_FindFirstBitLoU64_OrAllOnes(uint64_t v)
+{
+#ifdef __hlsl_dx_compiler
+    return firstbitlow(v);
+#elif defined(_M_X64)
+    unsigned long index = 0;
+    return _BitScanForward64(&index, v) ? (uint32_t)index : ~0u;
+#else
+    for (uint32_t i = 0; i < 64u; ++i)
+    {
+        if (0 != (v & (1ull << i)))
+        {
+            return i;
+        }
+    }
+    return ~0u;
 #endif
 }
 
@@ -1515,130 +1544,132 @@ static inline uint32_t zstdgpu_Backward_BitBuffer_V0_Get_Huffman(ZSTDGPU_PARAM_I
 }
 
 // NOTE(jweinste): Backwards bitstream that loads aligned 64-bit elements (instead of 32-bit elements) per-lane needing refill.
-// Since table-based Huffman decoding can "peek" more bits than it consumes per literal,
-// this does require some more ALU for "spare" bit juggling.
+//
+// The stream is the U64 at the highest address first, each U64 from its MSB down to its LSB. data0 is the current U64,
+// data1 the next one (at lastByteOffset) and bitPos the number of bits of data0 already consumed. A group of up to 4
+// decodes starts with zstdgpu_HuffmanStream_BeginWindow, which funnel-shifts the 64 stream bits from bitPos on into
+// `window` (at most 4 * 11 bits are consumed, so every peek of the group has its maxBitsPerCode bits in `window`).
+// Each decode is then a peek of the top bits of `window` and a 64-bit shift, with no per-decode refill test.
+// zstdgpu_HuffmanStream_Advance moves on to the next U64 once data0 is consumed; the U64 after data1 is loaded ahead
+// into data2 by zstdgpu_HuffmanStream_Prefetch at the start of every group, and only waited for in Advance.
+//
+// Past the start of the stream, the U64 containing it is loaded again: those bits are only ever peeked below the last
+// code (whose bits are all in the stream), and the table maps every value of the bits below a code to that code.
 struct zstdgpu_HuffmanStream
 {
     ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer;
-    uint32_t finalByteOffset;
-    uint32_t lastByteOffset;
+    uint32_t finalByteOffset; // the U64 containing the first byte of the stream
+    uint32_t lastByteOffset;  // the U64 in data1
 
-    uint32_t dataSpare;
-    uint32_t numBitsSpare; // always strictly < maxBitsPerCode
-
-    // Available bits are stored against the high-end of the U64.
-    // This initially felt natural since the bitstream is read from MSB to LSB.
-    // Example: if there is one 5-bit code left (numBits0 = 5) with value 0b11111, then data0 = 0xF800'0000'0000'0000 (not 0x1F).
-    //
-    // @last_peek: On the (potentially more than just the) last call to GetFromFetched(), there might be < maxBitsPerCode available
-    // (only the actual number of bits for the last code), but every U64 that at contains at least one useful byte would already have
-    // been loaded. When that last U64 is read (which may be in InitWithSegment()), we set numBits0 to UINT_MAX so the next
-    // (and any subsequent reasonable amount) of GetFromFetched() do not enter the branch.
     uint64_t data0;
-    uint32_t numBits0;
+    uint64_t data1;
+    uint64_t data2;    // the U64 at lastByteOffset - 8 (finalByteOffset at most), loaded by zstdgpu_HuffmanStream_Prefetch
+    uint64_t window;   // the stream bits from the next code on, against the high end
+    uint32_t bitPos;   // the number of bits of data0 consumed, in [0, 64) at zstdgpu_HuffmanStream_BeginWindow
 
     uint32_t maxBitsPerCode;
     uint32_t _32MinusMaxBitsPerCode;
-
-    uint64_t data1; // destination of fetches
-    bool needsFetchSoon; // "soon" roughly means every 4 literals
 };
-
-// After zstdgpu_HuffmanStream_InitWithSegment or this function is called, it is safe to do 4 calls to
-// a zstdgpu_HuffmanStream_GetFromFetched+zstdgpu_HuffmanStream_Consume pair,
-// since each of those can consume up to 11 bits, and each fetch loads 64 bits.
-static inline void zstdgpu_HuffmanStream_ConditionalFetch(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
-{
-    if (stream.needsFetchSoon & (stream.finalByteOffset < stream.lastByteOffset))
-    {
-        const uint32_t loadByteOffset = stream.lastByteOffset - sizeof(uint64_t);
-        stream.lastByteOffset = loadByteOffset;
-        stream.data1 = zstdgpu_ByteOffsetLoadU64(stream.buffer, loadByteOffset);
-    }
-    stream.needsFetchSoon = false;
-}
 
 static inline void zstdgpu_HuffmanStream_InitWithSegment(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment, ZSTDGPU_PARAM_IN(uint32_t) maxBitsPerCode)
 {
-    // NOTE(jweinste): doing a single DWORD load here may reduce codesize/ALU here in the once-called InitWithSegment(),
-    // but we don't since we must setup 8-byte alignment for subsequent fetches.
-
     const uint32_t lastByteIdx = (segment.offs + segment.size) - 1; // Byte index containing the flag.
     const uint32_t finalByteOffsetForU64 = segment.offs & -8;
     const uint32_t lastByteOffsetForU64 = lastByteIdx & -8;
-    uint64_t data64 = zstdgpu_ByteOffsetLoadU64(buffer, lastByteOffsetForU64);
+    const uint32_t byteOffset1 = zstdgpu_MaxU32(lastByteOffsetForU64, finalByteOffsetForU64 + 8u) - 8u;
+    const uint32_t byteOffset2 = zstdgpu_MaxU32(byteOffset1, finalByteOffsetForU64 + 8u) - 8u;
+    const uint64_t u0 = zstdgpu_ByteOffsetLoadU64(buffer, lastByteOffsetForU64);
+    const uint64_t u1 = zstdgpu_ByteOffsetLoadU64(buffer, byteOffset1);
+    const uint64_t u2 = zstdgpu_ByteOffsetLoadU64(buffer, byteOffset2);
 
-    // How many extra bytes we read.
-    const uint32_t oobByteCount = 7 - (lastByteIdx & 7);
-    // Shift left by [0:56] to put the byte with the flag on top.
-    const uint32_t oobBitCount = oobByteCount * 8;
-    data64 <<= oobBitCount;
+    // How many extra bits we read above the byte with the flag, in [0:56].
+    const uint32_t oobBitCount = (7 - (lastByteIdx & 7)) * 8;
     // Count number of leading zero bits above the flag (result in [0:7]).
     // There is no 64-bit version of v_clz_i32_u32 and uint32_t(data64 >> 32) is free since U64 is a pair of VGPRs.
     // Add one (reverse-subtract by 32, not 31) to also shift out the flag itself.
-    const uint32_t nonDataBitCount = 32 - zstdgpu_FindFirstBitHiU32_Nonzero(uint32_t(data64 >> 32));
-    data64 <<= nonDataBitCount;
-    const uint32_t keptBitCount = 64 - (oobBitCount + nonDataBitCount); // could be 0
+    const uint32_t nonDataBitCount = 32 - zstdgpu_FindFirstBitHiU32_Nonzero(uint32_t((u0 << oobBitCount) >> 32));
+    const uint32_t bitPos = oobBitCount + nonDataBitCount; // in [1:64]
+    // The flag is the LSB of u0, so u0 has no stream bits.
+    const bool skipU0 = bitPos == 64u;
 
     stream.buffer          = buffer;
     stream.finalByteOffset = finalByteOffsetForU64;
-    stream.lastByteOffset  = lastByteOffsetForU64;
+    stream.lastByteOffset  = skipU0 ? byteOffset2 : byteOffset1;
 
-    stream.dataSpare    = 0;
-    stream.numBitsSpare = 0;
-
-    stream.data0    = data64;
-    stream.numBits0 = (finalByteOffsetForU64 == lastByteOffsetForU64) ? uint32_t(-1) : keptBitCount; // see @last_peek comment
+    stream.data0  = skipU0 ? u1 : u0;
+    stream.data1  = skipU0 ? u2 : u1;
+    stream.data2  = 0;
+    stream.window = 0;
+    stream.bitPos = skipU0 ? 0u : bitPos;
 
     stream.maxBitsPerCode         = maxBitsPerCode;
     stream._32MinusMaxBitsPerCode = 32 - maxBitsPerCode;
 
     ZSTDGPU_ASSERT(1 <= maxBitsPerCode && maxBitsPerCode <= 11);
-
-    stream.data1          = 0;
-    stream.needsFetchSoon = true;
-    zstdgpu_HuffmanStream_ConditionalFetch(stream);
 }
 
-static inline uint32_t zstdgpu_HuffmanStream_GetFromFetched(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
+// Called before zstdgpu_HuffmanStream_BeginWindow of a group of decodes, so the load overlaps them. data2 is loaded
+// for every group, without testing whether the group can consume the rest of data0: the test was a branch (exec
+// save/restore and VALU->SALU->VALU dependencies) at the head of every group, and the extra loads hit the cache line
+// of the previous group's load. zstdgpu_HuffmanStream_Advance only reads data2 when data0 is consumed.
+static inline void zstdgpu_HuffmanStream_Prefetch(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
 {
-    // NOTE(jweinste): a ZSTDGPU_BRANCH attribute may make the current RDNA3 compiler
-    // put the `s_waitcnt vmcnt(0)` immediately after the load in zstdgpu_HuffmanStream_ConditionalFetch.
-    // It is desired for the in-flight load to overlap other instructions.
-    // The branch may already be flattened without ZSTDGPU_FLATTEN, but add it for good measure.
-    ZSTDGPU_FLATTEN if (stream.numBits0 < stream.maxBitsPerCode)
+    stream.data2 = zstdgpu_ByteOffsetLoadU64(stream.buffer, zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u);
+}
+
+static inline void zstdgpu_HuffmanStream_BeginWindow(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
+{
+    ZSTDGPU_ASSERT(stream.bitPos < 64u);
+    // The 64 bits of data0:data1 from bitPos on (a shift by 64 - bitPos would be a shift by 0 when bitPos is 0).
+    stream.window = (stream.data0 << stream.bitPos) | ((stream.data1 >> 1u) >> (63u - stream.bitPos));
+}
+
+static inline uint32_t zstdgpu_HuffmanStream_Peek(ZSTDGPU_PARAM_IN(zstdgpu_HuffmanStream) stream)
+{
+    return uint32_t(stream.window >> 32) >> stream._32MinusMaxBitsPerCode;
+}
+
+static inline void zstdgpu_HuffmanStream_Consume(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, uint32_t actualBitCount)
+{
+    ZSTDGPU_ASSERT(stream.maxBitsPerCode >= actualBitCount);
+    stream.window <<= actualBitCount;
+    stream.bitPos += actualBitCount;
+}
+
+// Called after a group of decodes (at most 64 bits since zstdgpu_HuffmanStream_BeginWindow).
+static inline void zstdgpu_HuffmanStream_Advance(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
+{
+    if (stream.bitPos >= 64u)
     {
-        ZSTDGPU_ASSERT(!stream.needsFetchSoon);
-        ZSTDGPU_ASSERT(stream.numBitsSpare == 0);
-        ZSTDGPU_ASSERT(((stream.finalByteOffset | stream.lastByteOffset) & 7) == 0);
-        ZSTDGPU_ASSERT(stream.finalByteOffset <= stream.lastByteOffset);
-
-        stream.dataSpare      = uint32_t(stream.data0 >> 32);
-        stream.numBitsSpare   = stream.numBits0;
         stream.data0          = stream.data1;
-        // Ideally this compare+select is done once at the top of a multi-literal-decode loop:
-        stream.numBits0       = (stream.finalByteOffset == stream.lastByteOffset) ? uint32_t(-1) : 64; // see @last_peek comment
-        stream.needsFetchSoon = true;
+        stream.data1          = stream.data2;
+        stream.bitPos        -= 64u;
+        stream.lastByteOffset = zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u;
     }
-
-    const uint32_t k = stream._32MinusMaxBitsPerCode;
-    const uint32_t data0_hiShift = k + stream.numBitsSpare;
-    const uint32_t data0_hi = uint32_t(stream.data0 >> 32); // High U32 extract is free. U64 shift slower than U32. maxBitsPerCode <= 11.
-    ZSTDGPU_ASSERT(data0_hiShift < 32u);
-    return (stream.dataSpare >> k) | (data0_hi >> data0_hiShift);
 }
 
-static inline void zstdgpu_HuffmanStream_Consume(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, ZSTDGPU_PARAM_IN(int) actualBitCount)
+// Consume with a whole Huffman table entry (symbol << 8 | bitcnt): bitPos accumulates the entry, and bits [0, 8) of the
+// sum stay bitPos plus the bit counts (below 64 + 4 * 11 < 128 in a group of 4 decodes), so the symbol bits above them
+// never carry into it. zstdgpu_HuffmanStream_AdvanceEntries drops them. This saves extracting each bitcnt.
+static inline void zstdgpu_HuffmanStream_ConsumeEntry(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, uint32_t symbolAndBitcnt)
 {
-    ZSTDGPU_ASSERT(stream.maxBitsPerCode >= uint32_t(actualBitCount));
+    ZSTDGPU_ASSERT(stream.maxBitsPerCode >= (symbolAndBitcnt & 0xffu));
+    stream.window <<= (symbolAndBitcnt & 63u);
+    stream.bitPos += symbolAndBitcnt;
+}
 
-    int ns = stream.numBitsSpare;
-    uint32_t data0Consumed = zstdgpu_MaxI32(0, actualBitCount - ns);
-    stream.numBitsSpare    = zstdgpu_MaxI32(0, ns - actualBitCount);
-    stream.dataSpare <<= actualBitCount;
-
-    stream.numBits0 -= data0Consumed;
-    stream.data0 <<= data0Consumed;
+// zstdgpu_HuffmanStream_Advance after a group of zstdgpu_HuffmanStream_ConsumeEntry: bit 6 of bitPos tells whether
+// data0 is consumed, and bits [0, 6) are the bits of the next U64 consumed either way.
+static inline void zstdgpu_HuffmanStream_AdvanceEntries(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
+{
+    ZSTDGPU_ASSERT((stream.bitPos & 0x80u) == 0u);
+    if ((stream.bitPos & 64u) != 0u)
+    {
+        stream.data0          = stream.data1;
+        stream.data1          = stream.data2;
+        stream.lastByteOffset = zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u;
+    }
+    stream.bitPos &= 63u;
 }
 
 static inline void zstdgpu_Backward_BitBuffer_Init(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer) outBitBuffer, ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment)
@@ -1985,6 +2016,23 @@ static inline uint32_t zstdgpu_BlockWindowContains(uint32_t blockOrdinal, uint32
 #define kzstdgpu_PartialDecode_WindowCount      17u     // block ordinals in the window (may be 0)
 #define kzstdgpu_PartialDecode_EntropyOnlyCount 18u     // table-defining blocks re-parsed ahead of the window
 #define kzstdgpu_PartialDecode_WindowReachesEnd 19u     // the window took the frame's last block
+
+/**
+ *  The last frame's window as planned by the count pass, before the block slot caps are known (see
+ *  `zstdgpu_ParseFrames_PlanLastFrameInGroup`). The planning dispatch takes it as is unless a cap would close the
+ *  window earlier, in which case it walks the frame itself. `PlanValid` is rewritten by every count pass of a
+ *  partial decode; any value other than 1 means "no plan".
+ */
+#define kzstdgpu_PartialDecode_PlanValid        20u
+#define kzstdgpu_PartialDecode_PlanWindowStart  21u
+#define kzstdgpu_PartialDecode_PlanWindowCount  22u
+#define kzstdgpu_PartialDecode_PlanEntropyOnly  23u
+#define kzstdgpu_PartialDecode_PlanReachesEnd   24u
+#define kzstdgpu_PartialDecode_PlanRaw          25u     // RAW blocks in the window
+#define kzstdgpu_PartialDecode_PlanRle          26u     // RLE blocks in the window
+#define kzstdgpu_PartialDecode_PlanCmp          27u     // compressed blocks in the window (entropy-only excluded)
+#define kzstdgpu_PartialDecode_PlanRawBytes     28u
+#define kzstdgpu_PartialDecode_PlanRleBytes     29u
 
 // `partialFlags` root constant of the frame parser.
 #define kzstdgpu_PartialDecodeFlag_ResumeFirstFrame 1u  // frame 0 resumes from the record

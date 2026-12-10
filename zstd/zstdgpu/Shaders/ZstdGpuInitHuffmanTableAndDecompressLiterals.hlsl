@@ -32,7 +32,7 @@ groupshared uint32_t GS_Lds[kzstdgpu_InitHuffmanTableAndDecompressLiterals_LdsSi
 #endif
 
 [RootSignature(ZSTDGPU_SRT_RS_InitHuffmanTableAndDecompressLiterals)]
-[numthreads(kzstdgpu_TgSizeX_DecompressLiterals, 1, 1)]
+[numthreads(kzstdgpu_TgSizeX_DecompressLiterals_Launch, 1, 1)]
 void main(uint2 groupId2 : SV_GroupId, uint i : SV_GroupThreadId)
 {
     zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT srt;
@@ -42,5 +42,5 @@ void main(uint2 groupId2 : SV_GroupId, uint i : SV_GroupThreadId)
     if (groupId >= srt.inCounters[0].DecompressLiteralsGroups)
         return;
 
-    zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(srt, groupId, i, kzstdgpu_TgSizeX_DecompressLiterals);
+    zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(srt, groupId, i, kzstdgpu_TgSizeX_DecompressLiterals_Launch);
 }

@@ -1,16 +1,13 @@
 {
- "iterations": 45,
- "accepts": 12,
+ "iterations": 46,
+ "accepts": 13,
  "last": {
-  "id": "exp-3-pcblitwarm-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -1.236,
-  "upload_z": -4.05,
-  "time": "2026-12-09T21:35:20"
+  "id": "exp-2-seq-warmtrim-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 1.612,
+  "upload_z": 3.83,
+  "time": "2026-12-09T21:37:33"
  },
- "best_commit": "ca7cf26",
- "queue": [
-  "exp-2-seq-warmtrim-v1",
-  "exp-4-litwarm-budget-v1"
- ]
+ "best_commit": "42745ae",
+ "queue": []
 }

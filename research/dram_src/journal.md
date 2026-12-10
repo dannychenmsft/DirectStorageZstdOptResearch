@@ -1203,3 +1203,22 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 4.0 | -66.18% | 1.37% | -143.0 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -1.01% | 3.51% | -0.3 |
 | VRAM Session | 203.4 | 204.0 | -0.32% | 0.32% | -1.0 |
+
+## exp-2-seq-warmtrim-v1 — Decompress Sequences: prologue warm only the first refill-warm span (4 KB) of each stream; the refill warm rounds cover the rest  [ACCEPT]
+
+- time 2026-12-09T21:37:33, explorer `exp-2`, class `warm`, stage `sequences`, on best `d683f92`
+- hypothesis: refillwarm-v1 showed that lines a long stream reaches late are evicted from L2 by the time it gets there (re-warming them won 5.6 ms). So most of the prologue's whole-segment warm, ~2.4 MB per b128 batch of which only the first few KB per stream are still resident when needed, is wasted PCIe traffic, and the group waits for all of it (folded before the post-build barrier) before decoding starts. That burst is bandwidth-bound on UPLOAD (~2.4 MB at tens of GB/s = tens of us per batch, on every wave's critical path) and contends with the concurrent Literals source traffic.
+- verdict: **ACCEPT** — UPLOAD source passes +1.61% Z 3.8 (session +1.10%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 209.1 | 206.9 | +1.10% | 0.32% | 3.4 |
+| UPLOAD Stage 2 | 206.1 | 203.9 | +1.10% | 0.33% | 3.3 |
+| UPLOAD Source passes | 154.5 | 152.1 | +1.61% | 0.41% | 3.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 125.0 | 122.6 | +1.96% | 0.46% | 4.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.6 | 54.8 | -0.34% | 0.30% | -1.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 22.8 | 22.9 | -0.59% | 0.24% | -2.5 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.54% | 0.25% | 2.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.90% | 0.34% | 2.6 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.3 | -5.54% | 3.43% | -1.7 |
+| VRAM Session | 205.3 | 200.5 | +2.40% | 0.56% | 4.2 |

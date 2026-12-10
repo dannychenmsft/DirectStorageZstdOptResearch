@@ -688,3 +688,27 @@ GATE FAIL fuzz-whole: rc=1
 ### Evaluator note (exp-1-warm128-v1: kept as neutral reduction)
 - The gate REJECTed it (+0.67% Z 0.6), but the change halves warm loads, measured neutral to slightly positive on every pass of both sources, and nothing regressed. Kept under the user's rule to keep neutral instruction reductions.
 - This settles the L2 fill granularity: a miss fills the full 128 B line. Warm with a 128 B stride from now on.
+
+## exp-3-parse-fidxalu-v1 — ParseCompressedBlocks: replace the end-of-thread frame-index binary search (log2(frameCount) dependent loads) with ALU counting over scalar-loaded frame starts issued under the block-start burst  [REJECT]
+
+- time 2026-12-09T19:54:59, explorer `exp-3`, class `dep-chain`, stage `parse-compressed-blocks`, on best `0e81176`
+- hypothesis: Dependent-fetch chain of a block thread (HEAD ISA): blockRef -> burst A -> literal-header/Huffman-description refills -> 4 lookbacks and FSE-index atomics -> sequences header/FSE-header refills -> then, as the LAST hop before the per-frame InterlockedMin/Max, zstdgpu_BinarySearch(inPerFrameBlockCountCMP, frameCount, threadId). That search is a loop of global_load_b32 + s_wait_loadcnt 0 (ISA L172), so it costs ceil(log2 frameCount) serial L2 round trips: 4 for the 12-frame A/B batches. It runs in every thread whose block has sequences, after all other work, so it sits on every wave critical path and therefore on the dispatch tail. Its inputs (frameCount and the frame-start table) are uniform and known at kernel start, so the chain is not needed at all.
+- verdict: **REJECT** — UPLOAD source passes -0.31% Z -0.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.51%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 674.4 | 677.8 | -0.51% | 0.81% | -0.6 |
+| UPLOAD Stage 2 | 639.9 | 642.9 | -0.49% | 0.84% | -0.6 |
+| UPLOAD Source passes | 345.6 | 346.6 | -0.31% | 0.81% | -0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 328.8 | 331.1 | -0.72% | 0.85% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 220.8 | 222.0 | -0.57% | 1.05% | -0.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.1 | 55.2 | -0.17% | 0.71% | -0.2 |
+| UPLOAD Stage 1 | 19.2 | 19.5 | -1.67% | 0.47% | -3.6 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.4 | 15.5 | -0.78% | 0.66% | -1.2 |
+| UPLOAD Stage 0 | 10.6 | 10.6 | +0.02% | 0.35% | 0.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.2 | 9.5 | -3.19% | 0.55% | -6.0 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.7 | +0.28% | 1.03% | 0.3 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | -0.50% | 0.23% | -2.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.40% | 0.57% | 0.7 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.26% | 0.45% | 0.6 |
+| VRAM Session | 699.3 | 692.6 | +0.97% | 0.50% | 1.9 |

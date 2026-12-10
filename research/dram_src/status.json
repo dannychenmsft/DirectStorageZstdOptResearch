@@ -1,13 +1,13 @@
 {
- "iterations": 23,
+ "iterations": 24,
  "accepts": 7,
  "last": {
-  "id": "exp-1-warm128-v1",
+  "id": "exp-3-parse-fidxalu-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.672,
-  "upload_z": 0.61,
-  "time": "2026-12-09T19:50:36"
+  "upload_speedup_pct": -0.31,
+  "upload_z": -0.38,
+  "time": "2026-12-09T19:54:59"
  },
- "best_commit": "54da717",
+ "best_commit": "0e81176",
  "queue": []
 }

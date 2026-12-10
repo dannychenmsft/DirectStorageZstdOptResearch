@@ -1851,3 +1851,26 @@ ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7-
 ### hufstatetable-v1: first eval REJECT (ExecuteSequences -4.65% Z -3.5, untouched pass), re-eval ACCEPT (Literals +8.86% Z 7.0)
 Confirm ab.py rep b128 6x3 vs arena64 build (load 9%): Literals 13.0->12.0 (0.920) UPLOAD, 12.8->11.4 (0.894) VRAM; ExecuteSequences +2.7% (se 2.1%) UPLOAD / -5.9% VRAM -> noise. Session 1.001 / 0.947. Accept kept.
 Note: ExecuteSequences at rep b128 has ~2-3% between-session se (tail-frame bound); its pass-level regressions alone at Z~-3.5 are unreliable.
+
+## exp-2-litseqoverlap-v1 — Let Decompress Literals and Decompress Sequences run concurrently: move the FseArena UAV barrier ahead of Literals and make the profiling-only DUMMY barrier opt-in  [ACCEPT]
+
+- time 2026-12-10T00:03:36, explorer `exp-2`, class `launch-shape / cross-pass concurrency`, stage `stage2: Decompress Literals + Decompress Sequences`, on best `c6cc33c`
+- hypothesis: Literals (~12.5 ms/session at rep b128) and Sequences (~42 ms) are independent, and each is critical-path bound at low occupancy: one long serial stream per wave sets each pass's time, and the GPU is mostly idle. Two barriers serialise them today. (1) The DUMMY profiling barrier, which is compiled in whenever ZSTDGPU_ENABLE_TIMESTAMPS=1, and that is the library DEFAULT, so default builds pay it too. (2) The FseArena UAV barrier added inside the Sequences scope (e9b44698); the driver implements it as a wait for all prior dispatches, so it serialises even TIMESTAMPS=0 builds. Upstream intended these passes to overlap (pamartis NOTE 'can run in parallel'; the dummy barrier is labelled profiling-only). Removing both lets Sequences' groups launch right behind Literals', which hides most of Literals inside Sequences.
+- verdict: **ACCEPT** — UPLOAD source passes +23.54% Z 18.8 (session +17.14%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 90.8 | 77.4 | +17.14% | 1.17% | 12.5 |
+| UPLOAD Stage 2 | 88.0 | 75.0 | +17.26% | 1.12% | 13.1 |
+| UPLOAD Source passes | 60.9 | 49.2 | +23.54% | 1.01% | 18.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 43.5 | 0.3 | +13898.24% | 0.02% | 4130.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.9 | 28.2 | +5.92% | 1.62% | 3.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 12.3 | 44.4 | -72.39% | 3.86% | -67.9 |
+| UPLOAD Stage 1 | 1.9 | 1.7 | +12.27% | 3.14% | 3.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +10.94% | 2.81% | 3.5 |
+| VRAM Session | 86.4 | 77.6 | +11.30% | 2.30% | 4.4 |
+
+### litseqoverlap-v1 ACCEPT: Literals || Sequences overlap (host-only)
+UPLOAD session 90.8->77.4 ms (+17.1%, Z 12.5), VRAM 86.4->77.6 (+11.3%). Byte-exact gate 9/9.
+The FseArena barrier moved into the pre-Literals barrier batch serialised even TIMESTAMPS=0 builds, so the win applies to production builds, not just profiled ones. The DUMMY profiling barrier is now opt-in (ZSTDGPU_PROFILE_SERIALIZE_PASSES=1).
+MEASUREMENT NOTE: from here on, per-pass Literals/Sequences times are overlapped (Sequences scope ~0.3 ms, Literals scope ~44 ms = both). Judge Literals/Sequences proposals on Session / source passes; for per-pass diagnosis, build with ZSTDGPU_PROFILE_SERIALIZE_PASSES=1.

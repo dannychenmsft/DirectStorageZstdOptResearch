@@ -77,3 +77,4 @@ exp-4-exseq-ownerwalk-v1,alu,execute-sequences,REJECT,1.169
 exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress Literals),REJECT,-0.198
 exp-1-hufstatetable-v1,,,ERROR,
 exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress Literals),ACCEPT,1.715
+exp-2-litseqoverlap-v1,launch-shape / cross-pass concurrency,stage2: Decompress Literals + Decompress Sequences,ACCEPT,23.544

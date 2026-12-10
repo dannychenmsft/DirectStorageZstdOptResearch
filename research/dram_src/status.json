@@ -1,13 +1,15 @@
 {
- "iterations": 78,
- "accepts": 29,
+ "iterations": 79,
+ "accepts": 30,
  "last": {
-  "id": "exp-1-hufstatetable-v1",
+  "id": "exp-2-litseqoverlap-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.715,
-  "upload_z": 1.19,
-  "time": "2026-12-09T23:51:10"
+  "upload_speedup_pct": 23.544,
+  "upload_z": 18.82,
+  "time": "2026-12-10T00:03:36"
  },
- "best_commit": "4421b15",
- "queue": []
+ "best_commit": "f0e8a36",
+ "queue": [
+  "exp-4-exseq-grpsched-v1"
+ ]
 }

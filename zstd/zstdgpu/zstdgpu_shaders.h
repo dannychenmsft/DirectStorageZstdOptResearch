@@ -4541,7 +4541,13 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t bitcnt = bitcntValues + restbitcnt;
 
     uint32_t restBits = (uint32_t)(window >> ((64u - bitcnt) & 63u));
+#if kzstdgpu_DecompressSequences_LdsDecode
+    // A single lane decodes (a stream per wave): the branch is scalar, and the lane's mask is left as it is. Its own window
+    // also holds the state bits of a sequence of at most 64 bits.
+    ZSTDGPU_BRANCH if (WaveActiveAnyTrue(bitcnt > 64u))
+#else
     ZSTDGPU_BRANCH if (bitcnt > 64u)
+#endif
     {
         zstdgpu_Backward_SeqBitReader restReader = reader;
         zstdgpu_Backward_SeqBitReader_Skip(restReader, bitcntValues);
@@ -5464,7 +5470,15 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             uint32_t pendLLen = 0u, pendOffs = 0u, pendMLen = 0u;
 
             // Decode phase: each active thread decodes up to cacheDwordsPerStream sequences into its LDS cache
-            for (uint32_t seqIdxInBatch = 0; seqIdxInBatch < seqCntInPhase; ++seqIdxInBatch)
+#if kzstdgpu_DecompressSequences_LdsDecode
+            // Lane 0 decodes the wave's only stream, so its count bounds the loop for the wave: the loop's exit is then a
+            // scalar branch, rather than an update of the lanes still looping every step.
+            const uint32_t seqCntInLoop = WaveReadLaneAt(seqCntInPhase, 0);
+            ZSTDGPU_BRANCH if (seqCntInPhase != 0u)
+#else
+            const uint32_t seqCntInLoop = seqCntInPhase;
+#endif
+            for (uint32_t seqIdxInBatch = 0; seqIdxInBatch < seqCntInLoop; ++seqIdxInBatch)
             {
                 // Each thread walks its stream serially, so a refill waiting on its own load is a full round trip.
                 // The sequence's 64-bit window is loaded here, next to the table lookups, and is waited on with them:

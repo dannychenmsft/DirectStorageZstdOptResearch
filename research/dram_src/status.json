@@ -1,13 +1,13 @@
 {
- "iterations": 96,
+ "iterations": 97,
  "accepts": 35,
  "last": {
-  "id": "exp-3-lit-prefetch-nobranch-v1",
+  "id": "exp-4-exseq-latepf-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.506,
-  "upload_z": 0.38,
-  "time": "2026-12-10T01:50:09"
+  "upload_speedup_pct": -3.236,
+  "upload_z": -1.77,
+  "time": "2026-12-10T01:54:03"
  },
- "best_commit": "65e6f3c",
+ "best_commit": "30ab963",
  "queue": []
 }

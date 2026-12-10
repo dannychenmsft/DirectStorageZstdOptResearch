@@ -95,3 +95,4 @@ exp-3-seqstage-lookahead-v1,latency,"Decompress Sequences (MultiStream_64_LdsOut
 exp-4-exseq-group128-v1,latency,ExecuteSequences (ES_Lit group pipeline),REJECT,-4.181
 exp-1-seqstatechain-v1,latency,Decompress Sequences (_64_LdsOutCache_128 lane-0 decode loop),REJECT,-13.921
 exp-3-lit-prefetch-nobranch-v1,dep-chain,decompress-literals,REJECT,0.506
+exp-4-exseq-latepf-v1,wait,ExecuteSequences,REJECT,-3.236

@@ -2210,3 +2210,21 @@ Kept: span faster in every eval round and both confirm arms. Lesson: removing th
 
 ### lit-prefetch-nobranch-v1: ACCEPT-OVERRIDE (neutral instruction cut)
 eval: UPLOAD source +0.5% Z 0.4; VRAM session -1.9% se 2.5%. 6-session confirm: UPLOAD session -3.95% se 6.8% (noise), VRAM +5.2% se 2.6%. Lit+Seq span ratios 0.987, 1.011, 1.019, 0.930 (mean ~0.99): neutral, not slower. Loop 84->73 instr/iter, SALU 21->15, exec save/restore + 2 s_wait_alu removed. Kept per user policy (neutral instruction cuts are kept). Commit 9d5ea92.
+
+## exp-4-exseq-latepf-v1 — ES: issue next-batch record prefetch after the first group loads, not at batch start  [REJECT]
+
+- time 2026-12-10T01:54:03, explorer `exp-4`, class `wait`, stage `ExecuteSequences`, on best `30ab963`
+- hypothesis: The ES batch loop loaded the next batch records (n0/n1) at the batch top. loadcnt is in-order, and the group load block has static WAW waits (s_wait_loadcnt 0x1 before the pendLit address add and before the match load) because the pend registers look pending on the store-skip path. In the first group of every batch (pendLen=0), those waits block on n0 and then n1, so the first group loads issue only after the record fetch returns. That exposes about one record round trip, minus the prefix-sum and metadata work, per 64-sequence batch (about 13 groups).
+- verdict: **REJECT** — UPLOAD source passes -3.24% Z -1.8 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -4.18%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 64.4 | 67.2 | -4.18% | 1.85% | -2.4 |
+| UPLOAD Stage 2 | 61.8 | 64.6 | -4.33% | 1.88% | -2.4 |
+| UPLOAD Source passes | 36.6 | 37.8 | -3.24% | 1.89% | -1.8 |
+| UPLOAD Stage 2 :: Decompress Literals | 29.9 | 31.5 | -5.30% | 3.37% | -1.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.8 | 29.4 | -5.40% | 1.84% | -3.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.0 | 1.3 | -78.65% | 407.11% | -0.9 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -0.14% | 1.64% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.58% | 1.39% | -0.4 |
+| VRAM Session | 62.5 | 63.1 | -1.10% | 2.59% | -0.4 |

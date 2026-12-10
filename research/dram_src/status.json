@@ -1,13 +1,13 @@
 {
- "iterations": 116,
+ "iterations": 117,
  "accepts": 37,
  "last": {
-  "id": "exp-1-seqpendshadow-v1",
+  "id": "exp-4-exseq-idxbias-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.787,
-  "upload_z": -0.8,
-  "time": "2026-12-10T04:04:39"
+  "upload_speedup_pct": -2.65,
+  "upload_z": -0.94,
+  "time": "2026-12-10T04:20:17"
  },
- "best_commit": "74b83cd",
+ "best_commit": "96fe84a",
  "queue": []
 }

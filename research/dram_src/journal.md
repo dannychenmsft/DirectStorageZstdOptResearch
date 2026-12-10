@@ -2580,3 +2580,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +4.78% | 2.50% | 1.8 |
 | VRAM Session | 56.0 | 58.6 | -4.35% | 1.34% | -3.4 |
 - seqpendshadow-v1 note: moved the pending value decode into the load shadow (scalar-guarded block, 83->43 instr after the final wait, VGPR 56->61). Seq span 1.035 UPLOAD / 1.090 VRAM -> REJECT. This is the third confirmation that scheduling work into the load shadow, or increasing in-flight state, in the Sequences arena loop loses. The out-of-order model is not predictive here; the in-order (short-LDS-latency) model is.
+
+## exp-4-exseq-idxbias-v1 — ES group loop: owner index biases + group position before the store (1-add load indices after the store)  [REJECT]
+
+- time 2026-12-10T04:20:17, explorer `exp-4`, class `wait`, stage `ExecuteSequences`, on best `96fe84a`
+- hypothesis: The per-group serial chain runs from the store wait through v_bfi, the store and the next group's load-index math to its buffer_loads. Base builds the match index as p=gs+lane -> pendDst=dstBase+p -> pendDst-ownOffs (3 dependent VALU, s_delay, two dscnt/loadcnt waits) and the literal index as p -> add3(p, litBase, ownLitDelta). Biasing the per-sequence bpermuted values per batch (litIdxBias = litBase+litX-start, matchIdxBias = dstBase-offs) and computing p=gs+lane in the metadata block (before the store, hidden under the load flight) makes each load index ONE add of two ready VGPRs after the store.
+- verdict: **REJECT** — UPLOAD source passes -2.65% Z -0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.36%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 59.9 | 61.3 | -2.36% | 2.85% | -0.8 |
+| UPLOAD Stage 2 | 57.3 | 58.5 | -2.28% | 2.79% | -0.8 |
+| UPLOAD Source passes | 32.9 | 33.7 | -2.65% | 2.88% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.0 | 28.7 | -2.33% | 2.68% | -0.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.1 | 27.6 | -2.03% | 2.98% | -0.7 |
+| UPLOAD Stage 1 | 1.8 | 1.9 | -3.91% | 4.84% | -0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -3.30% | 3.99% | -0.9 |
+| VRAM Session | 56.6 | 55.5 | +2.00% | 1.45% | 1.3 |
+- exseq-idxbias-v1 note: per-lane precomputed index biases (12->7 instructions before the loads, match index chain 3->1). Eval ES 1.021 UPLOAD / 0.980 VRAM; 6-session confirmation ES 1.021 / 1.074, session 1.022 / 1.068 -> REJECT (slower). The ES address-math chain is not the limiter.

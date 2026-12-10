@@ -2455,3 +2455,20 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 56.3 | 56.5 | -0.39% | 0.48% | -0.8 |
 ### hufw-lds-v1 (exp-3): REJECT. UPLOAD source -4.1% Z -2.5 (session 1.037), VRAM neutral (1.003). Per-thread LDS staging (VGPR 29->109, 46-load prologue) costs more than the loop's load waits.
 ### esglcprobe-v1 (exp-2): MEASUREMENT PROBE (--no-commit, never to be kept). ES output buffer globallycoherent (match-source loads via L2): ES 1.044 UPLOAD (se 1.5%; same round's untouched Seq span 1.025 -> partly drift), 1.008 VRAM (se 0.5%). L2-coherence cost on ES ~1-4%: early-ES design is viable (<3-10% threshold).
+
+## exp-3-litmasksel-v1 — Literals Huffman window Advance: select next U64 by bit-6 mask + v_bfi instead of v_cmp/v_cndmask (removes VCC hazard wait on the per-group chain)  [REJECT]
+
+- time 2026-12-10T03:10:26, explorer `exp-3`, class `latency`, stage `decompress-literals`, on best `735f27c`
+- hypothesis: Applies the seqmasksel lesson to the other serial chain in the Lit+Seq span. zstdgpu_HuffmanStream_Advance (end of every 1- or 4-decode group) did if (bitPos >= 64) {data0=data1; data1=data2; bitPos-=64; lastByteOffset=next}, compiled to v_cmp_lt_u32 vcc,63 -> s_wait_alu depctr_va_vcc(0) -> 7 v_cndmask on the bitcnt -> next-window chain right after the last ds_load wait. bitPos < 64+44 there, so bit 6 spread by an arithmetic shift is the condition; selections become v_bfi_b32 and bitPos -= 64 becomes bitPos &= 63.
+- verdict: **REJECT** — UPLOAD source passes -0.85% Z -0.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.98%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 60.1 | 59.5 | +0.98% | 2.08% | 0.5 |
+| UPLOAD Stage 2 | 57.4 | 57.0 | +0.56% | 2.02% | 0.3 |
+| UPLOAD Source passes | 33.2 | 33.5 | -0.85% | 2.01% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.3 | 29.0 | -2.56% | 1.87% | -1.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.9 | 26.0 | +3.29% | 2.33% | 1.4 |
+| UPLOAD Stage 1 | 1.9 | 1.7 | +9.75% | 3.51% | 2.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +8.03% | 2.82% | 2.6 |
+| VRAM Session | 57.3 | 57.1 | +0.28% | 1.78% | 0.2 |

@@ -1,13 +1,13 @@
 {
- "iterations": 109,
+ "iterations": 110,
  "accepts": 36,
  "last": {
-  "id": "exp-2-esglcprobe-v1",
+  "id": "exp-3-litmasksel-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -2.924,
-  "upload_z": -1.93,
-  "time": "2026-12-10T03:04:50"
+  "upload_speedup_pct": -0.849,
+  "upload_z": -0.43,
+  "time": "2026-12-10T03:10:26"
  },
- "best_commit": "602fd17",
+ "best_commit": "735f27c",
  "queue": []
 }

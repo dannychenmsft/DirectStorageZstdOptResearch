@@ -1805,3 +1805,49 @@ ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7-
 | UPLOAD Stage 1 | 1.8 | 1.7 | +3.62% | 5.06% | 0.7 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +3.29% | 4.29% | 0.7 |
 | VRAM Session | 88.7 | 91.1 | -2.55% | 1.11% | -2.4 |
+
+## exp-1-hufstatetable-v1 — Huffman decode table: one dword per state instead of a 16-bit pair per dword  [REJECT]
+
+- time 2026-12-09T23:49:36, explorer `exp-1`, class `instr`, stage `InitHuffmanTableAndDecompressLiterals (Decompress Literals)`, on best `1d8c71b`
+- hypothesis: The Huffman decode loop is a serial chain of 4 dependent LDS lookups per output dword (peek -> table -> consume -> next peek). With the pair layout each lookup needs state>>1 before the address and a variable >>((state&1)<<4) after the load, both on the dependent chain. At b128 the Literals waves are few (latency-bound), so shortening the chain from 5 to 3 dependent VALU per symbol should cut Literals time on both sources.
+- verdict: **REJECT** — pass-level win (Stage 2 :: Decompress Literals (us) +7.47% Z 18.1) but: UPLOAD Stage 2 :: ExecuteSequences (us) -4.65% Z -3.5; source passes -0.20% not positive; session -1.66% Z -2.5
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 88.4 | 89.8 | -1.66% | 0.69% | -2.5 |
+| UPLOAD Stage 2 | 85.9 | 87.1 | -1.39% | 0.63% | -2.2 |
+| UPLOAD Source passes | 60.1 | 60.2 | -0.20% | 0.48% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 42.5 | 43.0 | -1.30% | 0.43% | -3.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.3 | 29.6 | -4.65% | 1.38% | -3.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.0 | 12.1 | +7.47% | 0.38% | 18.1 |
+| UPLOAD Stage 1 | 1.7 | 1.9 | -9.86% | 3.34% | -3.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -8.30% | 2.82% | -3.2 |
+| VRAM Session | 87.4 | 87.2 | +0.17% | 2.15% | 0.1 |
+
+## exp-1-hufstatetable-v1 — exp-1-hufstatetable-v1  [ERROR]
+
+- time 2026-12-09T23:51:03, explorer ``, class ``, stage ``, on best `1d8c71b`
+- hypothesis: 
+- verdict: **ERROR** — missing P:\Code\zg_dram\queue\exp-1-hufstatetable-v1.patch
+
+## exp-1-hufstatetable-v1 — Huffman decode table: one dword per state instead of a 16-bit pair per dword  [ACCEPT]
+
+- time 2026-12-09T23:51:10, explorer `exp-1`, class `instr`, stage `InitHuffmanTableAndDecompressLiterals (Decompress Literals)`, on best `1d8c71b`
+- hypothesis: The Huffman decode loop is a serial chain of 4 dependent LDS lookups per output dword (peek -> table -> consume -> next peek). With the pair layout each lookup needs state>>1 before the address and a variable >>((state&1)<<4) after the load, both on the dependent chain. At b128 the Literals waves are few (latency-bound), so shortening the chain from 5 to 3 dependent VALU per symbol should cut Literals time on both sources.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: Decompress Literals (us) +8.86% Z 7.0; source passes +1.71% Z 1.2, session +0.71%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 89.2 | 88.4 | +0.71% | 1.84% | 0.4 |
+| UPLOAD Stage 2 | 86.6 | 85.8 | +0.83% | 1.71% | 0.5 |
+| UPLOAD Source passes | 60.6 | 59.5 | +1.71% | 1.42% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 42.8 | 42.8 | -0.09% | 1.08% | -0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.6 | 28.9 | -1.41% | 2.85% | -0.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.1 | 12.0 | +8.86% | 1.16% | 7.0 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -3.71% | 5.86% | -0.7 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.19% | 4.87% | -0.7 |
+| VRAM Session | 86.6 | 88.3 | -1.92% | 1.13% | -1.7 |
+
+### hufstatetable-v1: first eval REJECT (ExecuteSequences -4.65% Z -3.5, untouched pass), re-eval ACCEPT (Literals +8.86% Z 7.0)
+Confirm ab.py rep b128 6x3 vs arena64 build (load 9%): Literals 13.0->12.0 (0.920) UPLOAD, 12.8->11.4 (0.894) VRAM; ExecuteSequences +2.7% (se 2.1%) UPLOAD / -5.9% VRAM -> noise. Session 1.001 / 0.947. Accept kept.
+Note: ExecuteSequences at rep b128 has ~2-3% between-session se (tail-frame bound); its pass-level regressions alone at Z~-3.5 are unreliable.

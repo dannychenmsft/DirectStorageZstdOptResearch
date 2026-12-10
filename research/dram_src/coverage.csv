@@ -74,3 +74,6 @@ exp-4-exseq-meta-v1,alu,execute-sequences,ACCEPT,0.399
 exp-1-seqpendout-v1,latency-hiding / instr-scheduling,"decompress-sequences (arena LdsOutCache kernel, timed _32_64; shared entry, all LdsOutCache variants)",ACCEPT,4.912
 exp-2-arena64-v1,dispatch-shape,decompress-sequences,ACCEPT,8.881
 exp-4-exseq-ownerwalk-v1,alu,execute-sequences,REJECT,1.169
+exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress Literals),REJECT,-0.198
+exp-1-hufstatetable-v1,,,ERROR,
+exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress Literals),ACCEPT,1.715

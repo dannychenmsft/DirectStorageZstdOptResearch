@@ -4,3 +4,25 @@ time,id,explorer,class,stage,title,best_commit,gate,verdict,upload_speedup_pct,u
 2026-12-09T18:34:11,exp-4-seqlds-ring8k-v1,exp-4,stage,sequences,SingleStream seq kernel: group stages bitstream into 8 KB LDS ring; lane-0 FSE refills read LDS,7d16724,PASS,REJECT,-0.062,0.643,-0.1,6,819.1,819.6,-0.829,1.349,-0.62,,20.0,121,UPLOAD -0.06% Z -0.1 (needs >= 1.0% and Z >= 3.0)
 2026-12-09T18:46:59,exp-1-arenawarm64-v1,exp-1,warm,sequences,FSE-arena seq kernel: each wave touches every 64 B line of its streams' sequence bitstreams in one wide VMEM burst in the prologue,92b54fc,PASS,ACCEPT,19.196,0.657,24.52,6,820.8,688.4,11.892,1.159,9.17,7daf57d,15.0,107,UPLOAD +19.20% Z 24.5
 2026-12-09T18:54:28,exp-1-litwarm64-v1,exp-1,warm,literals,Warm burst of the literal streams in the fused InitHuffmanTableAndDecompressLiterals kernel,c16859c,PASS,ACCEPT,1.509,0.377,3.95,6,694.2,683.8,,,,8071b6f,18.0,78,UPLOAD +1.51% Z 3.9
+2026-12-09T18:57:28,exp-2-arena-srcwin64-v1,exp-2,deep-prefetch,sequences,"FSE-arena seq kernel: serve Backward_BitBuffer_V0 refills from a per-lane 64 B source window in VGPRs, re-anchored for the whole wave at once",7636659,PASS,REJECT,-2.824,0.521,-5.58,6,681.3,701.0,-3.35,0.227,-15.27,,12.0,113,UPLOAD -2.82% Z -5.6 (needs >= 1.0% and Z >= 3.0)
+2026-12-09T18:59:26,exp-4-arena-seqwin64-v1,exp-4,stage,sequences,"FSE-arena seq kernel: per-stream 256 B LDS bitstream windows, refilled cooperatively by the whole wave once per 32-sequence batch (loads overlap the store-cache flush)",7636659,,REJECT,,,,,,,,,,,,0,"patch does not apply on current best: Applied patch to 'zstd/zstdgpu/Shaders/ZstdGpuDecompressSequences_MultiStream_LdsOutCache.hlsli' cleanly.
+Applied patch to 'zstd/zstdgpu/zstdgpu_shaders.h' with conflicts.
+Applied patch to 'zstd/zstdgpu/zstdgpu_structs.h' cleanly.
+U zstd/zstdgpu/zstdgpu_shaders.h"
+2026-12-09T18:59:38,exp-3-hufring8-v1,exp-3,huf-prefetch,literals,"Huffman literal decode: 8-entry register ring per stream, refilled by one 4 x buffer_load_b64 fetch set per 16-literal trip, issued at trip start and merged at trip end",7636659,FAIL,REJECT,,,,,,,,,,,,28,"correctness gate failed:
+GATE FAIL lat-upload-b12: rc=1
+[FAIL] 12/12 frames failed validation (sweep 0, batch 0, global frames [0..11]).
+GATE FAIL silesia-upload: rc=1
+[FAIL] 1588/1621 frames failed validation (sweep 0, batch 0, global frames [0..1620]).
+GATE FAIL silesia-upload-b3: rc=1
+[FAIL] 3/3 frames failed validation (sweep 0, batch 0, global frames [0..2]).
+GATE FAIL concat-upload-b7: rc=1
+[FAIL] 5/7 frames failed validation (sweep 0, batch 0, global frames [0..6]).
+GATE FAIL fuzz-upload: rc=1
+[FAIL] 96/254 frames failed validation (sweep 0, batch 0, global frames [0..253]).
+GATE FAIL concat-vram: rc=1
+[FAIL] 7110/9661 frames failed validation (sweep 0, batch 0, global frames [0..9660]).
+GATE FAIL silesia-whole: rc=1
+[FAIL] (__pragma(warning(push)) __pragma(warning(disable : 26812)) kzstdgpu_Validate_Success __pragma(warning(pop)) == zstdgpu_ReferenceStore_Validate_DecompressedLiterals(&gpuReadbackRes)) at P:\Code\GH_DirectStorage\zstd\zstdgpu_demo\main.cpp:565 in void __cdecl zstdgpu_Test_DecompressLiterals(struct zstdgpu_ResourceDataCpu &,struct zstdgpu_ResourceDataCpu &,unsigned int,bool,bool)
+GATE FAIL fuzz-whole: rc=1
+[FAIL] (__pragma(warning(push)) __pragma(warning(disable : 26812)) kzstdgpu_Validate_Success __pragma(warning(pop)) == zstdgpu_ReferenceStore_Validate_DecompressedLiterals(&gpuReadbackRes)) at P:\Code\GH_DirectStorage\zstd\zstdgpu_demo\main.cpp:565 in void __cdecl zstdgpu_Test_DecompressLiterals(struct zstdgpu_ResourceDataCpu &,struct zstdgpu_ResourceDataCpu &,unsigned int,b"

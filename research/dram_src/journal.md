@@ -184,3 +184,69 @@ and the parse passes about +2.4 ms. Next obvious levers:
 > overlapping the Huffman table init. UPLOAD Literals (61.7) is now level with VRAM (59.4). Accept
 > stands (UPLOAD target, VRAM session neutral). Follow-up: overlap/cheapen the literals warm (defer
 > its waits past the table init, fewer loads per lane) to win back the VRAM cost.
+
+## exp-2-arena-srcwin64-v1 — FSE-arena seq kernel: serve Backward_BitBuffer_V0 refills from a per-lane 64 B source window in VGPRs, re-anchored for the whole wave at once  [REJECT]
+
+- time 2026-12-09T18:57:28, explorer `exp-2`, class `deep-prefetch`, stage `sequences`, on best `7636659`
+- hypothesis: In DecompressSequences_MultiStream_4_LdsOutCache_32 each of the 3 Get sites per sequence (Offs, MLen+LLen, state bits) does a demand global_load_b32 + s_wait_loadcnt 0 whenever ANY of the 8 decoding lanes of the wave refills, so a decode step pays ~T + 3 serialized source round trips (L2 after the warm, PCIe before). Holding 16 source dwords per lane in registers and refilling them for all lanes together only when some lane is within 3 dwords of its window end removes the per-step source waits; one round trip is paid per ~10+ steps.
+- verdict: **REJECT** — UPLOAD -2.82% Z -5.6 (needs >= 1.0% and Z >= 3.0)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 681.3 | 701.0 | -2.82% | 0.52% | -5.6 |
+| UPLOAD Stage 2 | 639.3 | 659.0 | -3.01% | 0.52% | -6.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 324.3 | 320.7 | +1.10% | 0.68% | 1.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 219.3 | 242.2 | -9.51% | 0.64% | -16.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 61.2 | 60.8 | +0.50% | 0.59% | 0.8 |
+| UPLOAD Stage 1 | 22.2 | 22.1 | +0.11% | 1.22% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.4 | 15.4 | -0.19% | 0.71% | -0.3 |
+| UPLOAD Stage 0 | 15.2 | 15.2 | +0.16% | 0.49% | 0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.6 | 9.6 | +0.54% | 0.37% | 1.5 |
+| UPLOAD Stage 0 :: Parse Frames | 4.5 | 4.4 | +2.20% | 1.46% | 1.5 |
+| UPLOAD Stage 1 :: Parse Frames | 4.0 | 4.1 | -1.44% | 6.24% | -0.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.07% | 0.27% | -0.2 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | +0.53% | 0.63% | 0.8 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.10% | 0.31% | 0.3 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.39% | 0.51% | 0.8 |
+| VRAM Session | 671.2 | 694.5 | -3.35% | 0.23% | -15.3 |
+
+## exp-4-arena-seqwin64-v1 — FSE-arena seq kernel: per-stream 256 B LDS bitstream windows, refilled cooperatively by the whole wave once per 32-sequence batch (loads overlap the store-cache flush)  [REJECT]
+
+- time 2026-12-09T18:59:26, explorer `exp-4`, class `stage`, stage `sequences`, on best `7636659`
+- hypothesis: After the accepted warm, every decode-loop bitstream refill is still a dependent VMEM round trip (now L2 latency) on the in-order loadcnt, serialised with the FSE table loads. Serving the refills from LDS (dscnt) replaces about one L2/PCIe round trip per sequence with an LDS read, and adds one wave-wide round trip per batch that is hidden behind the cooperative flush.
+- verdict: **REJECT** — patch does not apply on current best: Applied patch to 'zstd/zstdgpu/Shaders/ZstdGpuDecompressSequences_MultiStream_LdsOutCache.hlsli' cleanly.
+Applied patch to 'zstd/zstdgpu/zstdgpu_shaders.h' with conflicts.
+Applied patch to 'zstd/zstdgpu/zstdgpu_structs.h' cleanly.
+U zstd/zstdgpu/zstdgpu_shaders.h
+
+## exp-3-hufring8-v1 — Huffman literal decode: 8-entry register ring per stream, refilled by one 4 x buffer_load_b64 fetch set per 16-literal trip, issued at trip start and merged at trip end  [REJECT]
+
+- time 2026-12-09T18:59:38, explorer `exp-3`, class `huf-prefetch`, stage `literals`, on best `7636659`
+- hypothesis: In the fused InitHuffmanTableAndDecompressLiterals kernel each lane walks its stream backwards and the baseline swap fetches the next U64 only about 1 literal before it is needed, so every refill exposes a full L2 (VRAM, and UPLOAD after litwarm) or PCIe round trip, and with only ~4 active lanes per wave nothing else hides it. Keeping up to 8 U64s below data0 in registers and fetching them a whole 16-literal trip ahead removes these exposed waits.
+- verdict: **REJECT** — correctness gate failed:
+GATE FAIL lat-upload-b12: rc=1
+[FAIL] 12/12 frames failed validation (sweep 0, batch 0, global frames [0..11]).
+GATE FAIL silesia-upload: rc=1
+[FAIL] 1588/1621 frames failed validation (sweep 0, batch 0, global frames [0..1620]).
+GATE FAIL silesia-upload-b3: rc=1
+[FAIL] 3/3 frames failed validation (sweep 0, batch 0, global frames [0..2]).
+GATE FAIL concat-upload-b7: rc=1
+[FAIL] 5/7 frames failed validation (sweep 0, batch 0, global frames [0..6]).
+GATE FAIL fuzz-upload: rc=1
+[FAIL] 96/254 frames failed validation (sweep 0, batch 0, global frames [0..253]).
+GATE FAIL concat-vram: rc=1
+[FAIL] 7110/9661 frames failed validation (sweep 0, batch 0, global frames [0..9660]).
+GATE FAIL silesia-whole: rc=1
+[FAIL] (__pragma(warning(push)) __pragma(warning(disable : 26812)) kzstdgpu_Validate_Success __pragma(warning(pop)) == zstdgpu_ReferenceStore_Validate_DecompressedLiterals(&gpuReadbackRes)) at P:\Code\GH_DirectStorage\zstd\zstdgpu_demo\main.cpp:565 in void __cdecl zstdgpu_Test_DecompressLiterals(struct zstdgpu_ResourceDataCpu &,struct zstdgpu_ResourceDataCpu &,unsigned int,bool,bool)
+GATE FAIL fuzz-whole: rc=1
+[FAIL] (__pragma(warning(push)) __pragma(warning(disable : 26812)) kzstdgpu_Validate_Success __pragma(warning(pop)) == zstdgpu_ReferenceStore_Validate_DecompressedLiterals(&gpuReadbackRes)) at P:\Code\GH_DirectStorage\zstd\zstdgpu_demo\main.cpp:565 in void __cdecl zstdgpu_Test_DecompressLiterals(struct zstdgpu_ResourceDataCpu &,struct zstdgpu_ResourceDataCpu &,unsigned int,b
+
+> **Evaluator note (cycle 2).** exp-2 arena register window REJECT: Sequences +10-12% slower on both
+> sources (VGPR 41->75; refill still exposes a round trip ahead of the table loads). After the warm burst
+> source reads are L2 hits, so register windows only add cost. exp-4 seqwin v1 did not apply (conflict with
+> the litwarm `zstdgpu_WarmSegmentLines` refactor) - sent back to rebase. exp-3 hufring8 v1 failed the
+> correctness gate on all 8 cases (literal validation, incl. VRAM) - GPU-only bug.
+> Remaining UPLOAD-vs-VRAM gap on best (ms): Session 681.3 vs 671.2 (+10.1). Stage 0 15.2 vs 9.9 (+5.3;
+> Parse Frames Count Blocks +1.8, untimed remainder incl. single-thread Plan Last Frame +3.3); Stage 1
+> +2.5 (Parse Compressed Blocks +1.8, Parse Frames +0.6); Literals +3; Huffman Weights +0.8; Sequences
+> level. Serial block-header walks (dependent chains over the source) are the next target.

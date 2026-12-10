@@ -1,16 +1,13 @@
 {
- "iterations": 5,
+ "iterations": 8,
  "accepts": 2,
  "last": {
-  "id": "exp-1-litwarm64-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.509,
-  "upload_z": 3.95,
-  "time": "2026-12-09T18:54:28"
+  "id": "exp-3-hufring8-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": null,
+  "upload_z": null,
+  "time": "2026-12-09T18:59:38"
  },
- "best_commit": "8071b6f",
- "queue": [
-  "exp-2-arena-srcwin64-v1",
-  "exp-4-arena-seqwin64-v1"
- ]
+ "best_commit": "7636659",
+ "queue": []
 }

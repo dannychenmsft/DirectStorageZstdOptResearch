@@ -2760,3 +2760,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +6.15% | 2.66% | 2.2 |
 | VRAM Session | 53.0 | 52.4 | +1.21% | 1.01% | 1.2 |
 - **exseq-litfirst-v1 ACCEPT (code 2a3d389).** Each ES batch stores all its literals first (output position from an LDS histogram + prefix scan), then groups copy match bytes only. That cuts groups 4322 -> 3274 and fallbacks 415 -> 297 on the critical frames. VGPRs 38 -> 41, LDS 4352 -> 6400 B. ES 0.864 UPLOAD (Z 8.7) / 0.928 VRAM; session 0.927 / 0.988. New best. Lesson: cutting ES load round trips per group (fewer, longer groups) pays; ES is round-trip bound, not ALU bound.
+
+## exp-4-exseq-srclink-v1 — ES litfirst: matches whose sources lie in the group's own match bytes join the group via LDS source links (fewer load round trips)  [ACCEPT]
+
+- time 2026-12-10T05:40:19, explorer `exp-4`, class `compute`, stage `ExecuteSequences`, on best `8532d3c`
+- hypothesis: ES is bound by load round trips per group (litfirst lesson). On the critical frame, 1481 of 3274 group cuts are source cuts (a match reads bytes at or past the group start msk). If such a match ends within 128 bytes of msk, its source bytes are literals (already stored by the pre-pass) or match bytes of the same group, whose value equals that lane's own source. Resolving those in-group links in LDS/bpermute, under the previous group's in-flight load, lets the group still take a single load round trip. The emulator gives 4035 to 3069 round trips per critical frame (-24%): 3274 to 2420 groups, with 185 fallbacks unchanged.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: ExecuteSequences (us) +12.52% Z 6.6; source passes +0.55% Z 0.2, session +5.14%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 53.0 | 50.3 | +5.14% | 1.98% | 2.5 |
+| UPLOAD Stage 2 | 50.4 | 47.9 | +5.26% | 1.93% | 2.6 |
+| UPLOAD Source passes | 31.2 | 31.0 | +0.55% | 2.20% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.7 | 26.7 | +0.14% | 2.07% | 0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 21.7 | 19.3 | +12.52% | 1.67% | 6.6 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +2.77% | 2.85% | 0.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +2.20% | 2.15% | 1.0 |
+| VRAM Session | 54.9 | 48.8 | +11.87% | 3.95% | 2.7 |
+- **exseq-srclink-v1 ACCEPT.** A match whose source falls inside the current group's own match bytes (ending within 128 B of the group's first match byte) joins that group. An LDS map plus a lane link loop resolve each byte's source. Load round trips on the critical frame 4035 -> 3069. ES 0.889 UPLOAD (Z 6.6) / 0.842 VRAM; session 0.951 / 0.894. UPLOAD session is about 50 ms. New best.

@@ -5202,6 +5202,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         ZSTDGPU_BACKWARD_BITBUF(ReadInitialStates)(bitBuffer, initBitcntLLen, initBitcntOffs, initBitcntMLen, stateLLen, stateOffs, stateMLen);
 
         const uint32_t storeCacheThreadOffset = seqStreamIdxInGroup * cacheDwordsPerStream;
+        // The k-th sequence of a decode phase lives at `k ^ storeCacheSwizzle` in the stream's cache: within k's row of
+        // `kStoreCacheBankCount` dwords, so the rows stay in bounds, and on a different bank for each stream of a wave.
+        const uint32_t storeCacheSwizzle = seqStreamIdxInGroup & kStoreCacheBankMask;
 
         uint32_t seqIdx = seqRefDst.offs;
 
@@ -5223,9 +5226,10 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         {
             const uint32_t seqIdxBatchBeg = seqIdx;
             const uint32_t seqIdxBatchEnd = zstdgpu_MinU32(seqIdx + cacheDwordsPerStream, seqIdxEnd);
+            const uint32_t seqCntInPhase = seqIdxBatchEnd - seqIdxBatchBeg;
 
             // Decode phase: each active thread decodes up to cacheDwordsPerStream sequences into its LDS cache
-            for (; seqIdx < seqIdxBatchEnd; )
+            for (uint32_t seqIdxInBatch = 0; seqIdxInBatch < seqCntInPhase; ++seqIdxInBatch)
             {
                 // Each thread walks its stream serially, so a refill waiting on its own load is a full round trip.
                 // The sequence's 64-bit window is loaded here, next to the table lookups, and is waited on with them:
@@ -5246,16 +5250,12 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 
                 totalMLen += mlen;
 
-                const uint32_t seqIdxInBatch = seqIdx - seqIdxBatchBeg;
-
-                //
-                const uint32_t seqIdxInCache = (seqIdxInBatch & ~kStoreCacheBankMask) + ((seqIdxInBatch + seqStreamIdxInGroup) & kStoreCacheBankMask);
-                zstdgpu_LdsStoreU32(GS_LLenCache + storeCacheThreadOffset + seqIdxInCache, llen);
-                zstdgpu_LdsStoreU32(GS_MLenCache + storeCacheThreadOffset + seqIdxInCache, mlen);
-                zstdgpu_LdsStoreU32(GS_OffsCache + storeCacheThreadOffset + seqIdxInCache, offs);
-
-                ++seqIdx;
+                const uint32_t seqIdxInCache = storeCacheThreadOffset + (seqIdxInBatch ^ storeCacheSwizzle);
+                zstdgpu_LdsStoreU32(GS_LLenCache + seqIdxInCache, llen);
+                zstdgpu_LdsStoreU32(GS_MLenCache + seqIdxInCache, mlen);
+                zstdgpu_LdsStoreU32(GS_OffsCache + seqIdxInCache, offs);
             }
+            seqIdx = seqIdxBatchEnd;
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
             // Refill warm round: once a stream still decoding is within one decode phase's lead (`cacheDwordsPerStream`
@@ -5297,13 +5297,13 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 
             ZSTDGPU_LOOP for (; i < waveStreamEnd; ++i)
             {
-                const uint32_t seqCntInBatch = WaveReadLaneAt(seqIdxBatchEnd - seqIdxBatchBeg, i - waveStreamBase);
+                const uint32_t seqCntInBatch = WaveReadLaneAt(seqCntInPhase, i - waveStreamBase);
                 const uint32_t dstSeqIdx = WaveReadLaneAt(seqIdxBatchBeg, i - waveStreamBase);
 
                 ZSTDGPU_FOR_WORK_ITEMS(seqIdxToStore, seqCntInBatch, WaveGetLaneIndex(), laneCnt)
                 {
-                    // Inverse swizzle to read back correct data
-                    const uint32_t seqIdxInCache = (seqIdxToStore & ~kStoreCacheBankMask) + ((seqIdxToStore + i) & kStoreCacheBankMask);
+                    // Same swizzle as the decode phase's stores
+                    const uint32_t seqIdxInCache = seqIdxToStore ^ (i & kStoreCacheBankMask);
                     const uint32_t srcOffset = ZSTDGPU_INTENDED_MUL32(i * cacheDwordsPerStream) + seqIdxInCache;
 
                     const uint32_t llen = zstdgpu_LdsLoadU32(GS_LLenCache + srcOffset);

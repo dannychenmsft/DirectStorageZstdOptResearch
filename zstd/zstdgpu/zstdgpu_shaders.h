@@ -4390,8 +4390,12 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     }
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
-    // Warm after the claim, so the source latency overlaps the FSE index loads and the table build.
-    const uint32_t warmAcc = zstdgpu_WarmSegmentLines(srt.inCompressedData, srt.inSeqStreamToRef[seqStreamIdx], seqStreamActive, streamsPerWave, laneIdx, laneCnt);
+    // The wave touches the lines of its streams one burst per FSE table it builds, issued ahead of the table's
+    // loads so that their wait also covers the burst, and the bursts left over after its last table. The source
+    // latency then overlaps the table build instead of preceding it.
+    const zstdgpu_WarmSegmentMap warmMap = zstdgpu_WarmSegmentLines_Map(srt.inSeqStreamToRef[seqStreamIdx], seqStreamActive);
+    uint32_t warmChunkBase = 0;
+    uint32_t warmAcc = 0;
 #endif
 
     ZSTDGPU_FOR_WORK_ITEMS(buildId, buildItemCount, threadId, tgSize)
@@ -4444,17 +4448,50 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 {
                     const uint32_t ownerType = ownerId / streamsPerGroup;
                     const uint32_t ownerStream = ownerId - ownerType * streamsPerGroup;
-                    zstdgpu_FseArena_BuildTable(srt,
-                                                zstdgpu_LdsLoadU32(buildFseIdx + ownerId),
-                                                arenaSlotBase + ownerStream * kzstdgpu_FseArena_StreamDwCount + zstdgpu_FseArena_TableOffset(ownerType),
-                                                scratch,
-                                                laneIdx,
-                                                laneCnt);
+                    const uint32_t ownerFseIdx = zstdgpu_LdsLoadU32(buildFseIdx + ownerId);
+                    const uint32_t ownerDst = arenaSlotBase + ownerStream * kzstdgpu_FseArena_StreamDwCount + zstdgpu_FseArena_TableOffset(ownerType);
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+                    // Ahead of a table that loads (any but RLE), the wave issues its next burst while any is left:
+                    // the table's first load wait also covers the burst. The build is in both branches so that no
+                    // merge of the in-flight lines precedes it.
+                    if (warmChunkBase < warmMap.chunkTotal && ownerFseIdx >= kzstdgpu_FseRleTableCount)
+                    {
+                        uint32_t warmLines[kzstdgpu_WarmLinesPerLane];
+                        zstdgpu_WarmSegmentLines_Load(srt.inCompressedData, warmMap, streamsPerWave, warmChunkBase + laneIdx, warmLines);
+                        // Never taken (a wave never has 2^30 chunks): this use keeps the loads ahead of the build
+                        // rather than sunk to the fold below it.
+                        if ((warmMap.chunkTotal >> 30u) != 0u)
+                        {
+                            uint32_t warmOr = 0;
+                            [unroll] for (uint32_t k = 0; k < kzstdgpu_WarmLinesPerLane; ++k)
+                                warmOr |= warmLines[k];
+                            warmAcc |= WaveReadLaneFirst(warmOr);
+                        }
+                        zstdgpu_FseArena_BuildTable(srt, ownerFseIdx, ownerDst, scratch, laneIdx, laneCnt);
+                        [unroll] for (uint32_t k = 0; k < kzstdgpu_WarmLinesPerLane; ++k)
+                            warmAcc |= warmLines[k];
+                        warmChunkBase += laneCnt;
+                    }
+                    else
+#endif
+                    {
+                        zstdgpu_FseArena_BuildTable(srt, ownerFseIdx, ownerDst, scratch, laneIdx, laneCnt);
+                    }
                 }
                 ++tableIdx;
             }
         }
     }
+#if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
+    ZSTDGPU_LOOP
+    for (; warmChunkBase < warmMap.chunkTotal; warmChunkBase += laneCnt)
+    {
+        uint32_t warmLines[kzstdgpu_WarmLinesPerLane];
+        zstdgpu_WarmSegmentLines_Load(srt.inCompressedData, warmMap, streamsPerWave, warmChunkBase + laneIdx, warmLines);
+        [unroll] for (uint32_t k = 0; k < kzstdgpu_WarmLinesPerLane; ++k)
+            warmAcc |= warmLines[k];
+    }
+#endif
     AllMemoryBarrierWithGroupSync();
 
     // Element `e` of the table a stream decodes with lives at `start + e`. Decoding overwrites the build

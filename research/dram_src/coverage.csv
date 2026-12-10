@@ -21,3 +21,4 @@ exp-2-parse-plfplan-v1,restructure,parse,REJECT,2.124
 exp-1-arenawarm-ilv-v1,warm,sequences,ACCEPT,1.317
 exp-4-pf-hdrpipe-v1,stage,parse-frames-s1,ACCEPT,1.204
 exp-2-parse-plfplan-v2,restructure,parse,ACCEPT,0.734
+exp-1-warm128-v1,warm,sequences+literals,REJECT,0.672

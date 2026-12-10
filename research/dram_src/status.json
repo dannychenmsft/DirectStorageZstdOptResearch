@@ -1,15 +1,13 @@
 {
- "iterations": 22,
+ "iterations": 23,
  "accepts": 7,
  "last": {
-  "id": "exp-2-parse-plfplan-v2",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 0.734,
-  "upload_z": 1.46,
-  "time": "2026-12-09T19:47:53"
+  "id": "exp-1-warm128-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 0.672,
+  "upload_z": 0.61,
+  "time": "2026-12-09T19:50:36"
  },
- "best_commit": "e9d903b",
- "queue": [
-  "exp-1-warm128-v1"
- ]
+ "best_commit": "54da717",
+ "queue": []
 }

@@ -660,3 +660,31 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.7 | -2.43% | 0.72% | -3.5 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.23% | 0.20% | 1.2 |
 | VRAM Session | 675.5 | 681.0 | -0.82% | 2.32% | -0.4 |
+
+## exp-1-warm128-v1 — Warm helpers: touch one dword per 128 B L2 line instead of per 64 B (half the warm loads and bursts in the arena-sequences and literals prologues)  [REJECT]
+
+- time 2026-12-09T19:50:36, explorer `exp-1`, class `warm`, stage `sequences+literals`, on best `54da717`
+- hypothesis: Stage 2 scan (pf-hdrpipe A/B): Literals has no source-latency target left (UPLOAD 55.4 vs VRAM 56.9). Write Frame Resume State and Propagate do not read the source. ExecuteSequences is ungated, with noise of about 1%. The only gated UPLOAD-only residual is Decompress Sequences, 220.3 vs 213.7 ms (+6.6 ms, about 73 us per batch), which is the arena warm itself. The RDNA4 GL2 line is 128 B; if a miss fills the whole line, the second load per line in the current warm is pure overhead. Halving the loads halves the bursts (each burst now covers 64 KB per wave instead of 32 KB), so the serialized warm rounds left after the interleave and the deferred literal burst are halved too. This is also a decisive hardware test: if fills are 64 B sectors, the odd halves miss and Sequences/Literals UPLOAD regress sharply.
+- verdict: **REJECT** — UPLOAD source passes +0.67% Z 0.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.89%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 680.4 | 674.0 | +0.89% | 1.26% | 0.7 |
+| UPLOAD Stage 2 | 645.6 | 639.5 | +0.90% | 1.29% | 0.7 |
+| UPLOAD Source passes | 348.4 | 346.0 | +0.67% | 1.10% | 0.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 331.9 | 328.0 | +1.12% | 1.44% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 222.4 | 220.7 | +0.73% | 1.36% | 0.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.7 | 55.1 | +1.10% | 0.92% | 1.2 |
+| UPLOAD Stage 1 | 19.4 | 19.2 | +0.67% | 0.85% | 0.8 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.6 | 15.4 | +1.18% | 1.20% | 1.0 |
+| UPLOAD Stage 0 | 10.7 | 10.6 | +0.73% | 0.57% | 1.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.3 | 9.2 | +0.64% | 0.91% | 0.7 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.86% | 0.72% | 1.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.33% | 0.99% | 0.3 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.7 | +0.23% | 1.32% | 0.2 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.52% | 0.70% | -0.7 |
+| VRAM Session | 679.7 | 676.4 | +0.48% | 0.58% | 0.8 |
+
+### Evaluator note (exp-1-warm128-v1: kept as neutral reduction)
+- The gate REJECTed it (+0.67% Z 0.6), but the change halves warm loads, measured neutral to slightly positive on every pass of both sources, and nothing regressed. Kept under the user's rule to keep neutral instruction reductions.
+- This settles the L2 fill granularity: a miss fills the full 128 B line. Warm with a 128 B stride from now on.

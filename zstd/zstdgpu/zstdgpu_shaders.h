@@ -6015,6 +6015,63 @@ static void zstdgpu_ExecuteSequence_FusedCopy(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, 
     }
 }
 
+/**
+ *  Copies one sequence (literals, then match) in rounds of up to 4 wave widths with one load round trip per round,
+ *  rather than one per wave width and per literal/match part. With 'offs >= n * laneCount' every match source of a
+ *  round of 'n' wave widths precedes the round, so it was stored by earlier rounds or sequences and all of the round's
+ *  loads can be issued before its stores. Smaller offsets use the separate literal and match copies.
+ */
+static void zstdgpu_ExecuteSequence_RoundCopy(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) dstData,
+                                              ZSTDGPU_PARAM_INOUT(uint32_t) dstOfs,
+                                              ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) litBuf,
+                                              ZSTDGPU_PARAM_INOUT(uint32_t) litOfs,
+                                              zstdgpu_Sequence seq,
+                                              uint32_t dstEnd)
+{
+    const uint32_t laneId = WaveGetLaneIndex();
+    const uint32_t laneCount = WaveGetLaneCount();
+
+    ZSTDGPU_BRANCH if (seq.offs >= laneCount)
+    {
+        const uint32_t total = seq.llen + seq.mlen;
+        const uint32_t roundLen = (seq.offs >= 4u * laneCount) ? 4u * laneCount
+                                : (seq.offs >= 3u * laneCount) ? 3u * laneCount
+                                : (seq.offs >= 2u * laneCount) ? 2u * laneCount
+                                : laneCount;
+        // Sequence-relative end of the stored bytes (clamped to 'dstEnd' like the separate copies).
+        const uint32_t storeEnd = (dstEnd > dstOfs) ? zstdgpu_MinU32(dstEnd - dstOfs, total) : 0u;
+
+        ZSTDGPU_LOOP for (uint32_t roundBeg = 0; roundBeg < storeEnd; roundBeg += roundLen)
+        {
+            const uint32_t roundEnd = zstdgpu_MinU32(roundBeg + roundLen, storeEnd);
+            // All 4 wave widths load; bytes at or past 'roundEnd' discard their values (out-of-range typed loads return 0).
+            uint32_t litVal[4];
+            uint32_t matchVal[4];
+            ZSTDGPU_UNROLL for (uint32_t w = 0; w < 4u; ++w)
+            {
+                const uint32_t p = roundBeg + w * laneCount + laneId;
+                litVal[w]   = litBuf[litOfs + p];
+                matchVal[w] = dstData[dstOfs + p - seq.offs];
+            }
+            ZSTDGPU_UNROLL for (uint32_t w = 0; w < 4u; ++w)
+            {
+                const uint32_t p = roundBeg + w * laneCount + laneId;
+                if (p < roundEnd)
+                {
+                    zstdgpu_TypedStoreU8(dstData, dstOfs + p, (p < seq.llen) ? litVal[w] : matchVal[w]);
+                }
+            }
+        }
+        dstOfs += total;
+        litOfs += seq.llen;
+    }
+    else
+    {
+        zstdgpu_MemCpy_DstSrc(dstData, dstOfs, litBuf, litOfs, seq.llen, dstEnd);
+        zstdgpu_MatchCopy(dstData, dstOfs, seq, dstEnd);
+    }
+}
+
 static void zstdgpu_ExecuteSequencePair_FusedCopy(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) dstData,
                                                   ZSTDGPU_PARAM_INOUT(uint32_t) dstOfs,
                                                   ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) litBuf,
@@ -6245,7 +6302,7 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                     seq.offs = WaveReadLaneAt(offs, k);
                     uint32_t seqDstOfs = dstBase + gs;
                     uint32_t seqLitOfs = litBase + WaveReadLaneAt(litX, k);
-                    zstdgpu_ExecuteSequence_FusedCopy(srt.inoutUnCompressedFramesData, seqDstOfs, litBuf, seqLitOfs, seq, dstEnd);
+                    zstdgpu_ExecuteSequence_RoundCopy(srt.inoutUnCompressedFramesData, seqDstOfs, litBuf, seqLitOfs, seq, dstEnd);
                     gs += seq.llen + seq.mlen;
                     k += 1u;
                 }

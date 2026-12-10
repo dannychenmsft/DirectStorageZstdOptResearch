@@ -36,9 +36,11 @@ READ FIRST, every cycle:
    trip; keeping the next dword in flight one refill ahead hides about one latency per refill."
    Ground it in GPU fundamentals: latency vs. bandwidth, memory-level parallelism, the number of
    outstanding loads per wave, s_waitcnt placement, L2/MALL (64 MB Infinity Cache) behavior for
-   system-memory reads, wave/lane utilization, scalar vs. vector loads, LDS. Note that on AMD the sequence
-   kernel `DecompressSequences_SingleStream_ScalarFseLoad32` runs the whole FSE recurrence on lane 0 while
-   lanes 1–31 of the 32-thread group exit, and that the Huffman literal kernel decodes one stream per lane.
+   system-memory reads, wave/lane utilization, scalar vs. vector loads, LDS. NOTE: the session path measured
+   by the Evaluator runs the FSE-ARENA sequences kernel `DecompressSequences_MultiStream_4_LdsOutCache_32`
+   (see the CORRECTION in brief.md): one lane per stream, 8 streams per wave32. The SingleStream kernel does
+   NOT run in the measurement. The Huffman literal kernel decodes one stream per lane. Use `tools/isa.ps1`
+   (`-Root <wt> -Shader <name>`) to inspect the RDNA4 ISA.
 4. Edit only files under `{WT}\zstd\zstdgpu\`. Constraints:
    - Output must stay byte-exact on every path: UPLOAD source, VRAM source, the whole-buffer
      (non-session) path, the multi-stream FSE-arena kernel, and other vendors' kernel variants.

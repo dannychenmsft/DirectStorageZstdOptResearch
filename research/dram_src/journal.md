@@ -2171,3 +2171,21 @@ Kept: span faster in every eval round and both confirm arms. Lesson: removing th
 | UPLOAD Stage 2 :: Decompress Sequences | 1.7 | 2.1 | -85.34% | 412.52% | -1.4 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -3.87% | 1.89% | -2.1 |
 | VRAM Session | 64.7 | 70.2 | -7.99% | 4.40% | -2.0 |
+
+## exp-1-seqstatechain-v1 — Shorten the lane-0 FSE state chain: states as LDS element indices, per-field state-bit shifts, scalar table starts  [REJECT]
+
+- time 2026-12-10T01:47:55, explorer `exp-1`, class `latency`, stage `Decompress Sequences (_64_LdsOutCache_128 lane-0 decode loop)`, on best `b4edd48`
+- hypothesis: The lane-0 loop is latency-bound (seqlooptrim neutral, seqrarefree +10.8%). Its critical path is table elems arrive -> state bits -> next state -> next table ds_load. At a516cec that is 13 dependent levels (bfe, add3 bv, and 32, cmp, cndmask, 2x v_mov, shr64 by bitcnt, lshr by sb, bfe, add nstate, [phi] and 0x1ff, add_lshl, ds_load). Cutting it to 10 levels shortens every sequence step.
+- verdict: **REJECT** — UPLOAD source passes -13.92% Z -5.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -8.31%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 66.0 | 71.7 | -8.31% | 3.30% | -2.7 |
+| UPLOAD Stage 2 | 63.3 | 69.0 | -8.60% | 3.15% | -3.0 |
+| UPLOAD Source passes | 37.4 | 43.4 | -13.92% | 3.01% | -5.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 30.3 | 36.4 | -16.88% | 3.77% | -5.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.5 | 28.3 | +0.25% | 3.71% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.9 | 2.1 | -72.59% | 250.15% | -1.1 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -1.42% | 6.46% | -0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -1.31% | 5.35% | -0.2 |
+| VRAM Session | 62.3 | 67.4 | -7.55% | 1.05% | -7.8 |

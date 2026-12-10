@@ -93,3 +93,4 @@ exp-2-litwarmbackoff-v1,cross-pass-contention,Stage 2 (overlapped Literals+Seque
 exp-1-seqrarefree-v1,latency,Decompress Sequences _64_LdsOutCache_128 (arena lane-0 decode loop),ACCEPT,9.197
 exp-3-seqstage-lookahead-v1,latency,"Decompress Sequences (MultiStream_64_LdsOutCache_128, LdsDecode)",REJECT,-5.014
 exp-4-exseq-group128-v1,latency,ExecuteSequences (ES_Lit group pipeline),REJECT,-4.181
+exp-1-seqstatechain-v1,latency,Decompress Sequences (_64_LdsOutCache_128 lane-0 decode loop),REJECT,-13.921

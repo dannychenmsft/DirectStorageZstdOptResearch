@@ -1,13 +1,15 @@
 {
- "iterations": 94,
+ "iterations": 95,
  "accepts": 35,
  "last": {
-  "id": "exp-4-exseq-group128-v1",
+  "id": "exp-1-seqstatechain-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -4.181,
-  "upload_z": -3.01,
-  "time": "2026-12-10T01:44:00"
+  "upload_speedup_pct": -13.921,
+  "upload_z": -5.37,
+  "time": "2026-12-10T01:47:55"
  },
- "best_commit": "97b455f",
- "queue": []
+ "best_commit": "b4edd48",
+ "queue": [
+  "exp-3-lit-prefetch-nobranch-v1"
+ ]
 }

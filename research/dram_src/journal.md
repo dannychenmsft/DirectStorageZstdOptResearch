@@ -1787,3 +1787,21 @@ ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7-
 ### arena64-v1 cross-config check (prev = seqpendout-v1 build), ab.py 6x3, new/prev
 - rep b512: UPLOAD session 38.0->36.5 (0.963), VRAM 36.5->34.9 (0.958); Sequences -6.4%/-6.6%. b512 issue-bound risk did not materialise.
 - rep b32: UPLOAD 265.9->261.7 (0.984), VRAM 267.5->254.8 (0.954); Sequences -6.3%/-9.5%.
+
+## exp-4-exseq-ownerwalk-v1 — ExecuteSequences: per-byte owner lookup by a scalar two-per-step walk over the group's sequences (no 64-bit DPP reduction, no ds_bpermute)  [REJECT]
+
+- time 2026-12-09T23:47:07, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `e645c3e`
+- hypothesis: The per-group metadata chain (computed while the previous group's loads are in flight) still has a long latency: a 64-bit WaveActiveBitOr of start bits (~12 dependent DPP/permlanex16/readlane steps), 2 bcnt + shift, then 3 ds_bpermute (an LDS round trip). Singletons pay the bcnt+bpermute LDS round trip too. On critical frames, groups have mean n=3.45 sequences (n1 23.4K, n2 16.7K, n3 13.5K, n4 13.9K, n5 7.6K, n6 4.9K, n7+ 11.2K of 91.1K), so walking the few group sequences with uniform lane reads is shorter.
+- verdict: **REJECT** — UPLOAD source passes +1.17% Z 1.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.19%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 89.7 | 89.8 | -0.19% | 1.23% | -0.2 |
+| UPLOAD Stage 2 | 87.1 | 87.3 | -0.34% | 1.11% | -0.3 |
+| UPLOAD Source passes | 60.7 | 60.0 | +1.17% | 0.81% | 1.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 42.8 | 42.4 | +0.91% | 0.43% | 2.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.0 | 29.8 | -2.98% | 2.17% | -1.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.2 | 13.0 | +0.78% | 0.71% | 1.1 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +3.62% | 5.06% | 0.7 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +3.29% | 4.29% | 0.7 |
+| VRAM Session | 88.7 | 91.1 | -2.55% | 1.11% | -2.4 |

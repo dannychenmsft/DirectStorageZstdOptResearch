@@ -1,15 +1,15 @@
 {
- "iterations": 74,
+ "iterations": 75,
  "accepts": 28,
  "last": {
-  "id": "exp-2-arena64-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 8.881,
-  "upload_z": 3.34,
-  "time": "2026-12-09T23:43:38"
+  "id": "exp-4-exseq-ownerwalk-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 1.169,
+  "upload_z": 1.43,
+  "time": "2026-12-09T23:47:07"
  },
- "best_commit": "a41c004",
+ "best_commit": "e645c3e",
  "queue": [
-  "exp-4-exseq-ownerwalk-v1"
+  "exp-1-hufstatetable-v1"
  ]
 }

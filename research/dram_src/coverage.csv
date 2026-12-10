@@ -13,3 +13,5 @@ exp-1-litwarm64-v2r,warm,literals,REJECT,2.012
 exp-1-litwarm64-v2p,warm,literals,ACCEPT,1.298
 exp-2-parse-fwdwin32-v1,deep-prefetch,parse,REJECT,-0.324
 exp-3-parsewarm-v1,parse-warm,parse-compressed-blocks,ACCEPT,1.148
+exp-4-arena-seqwin64-v2,stage,sequences,REJECT,-4.284
+exp-1-hufwwarm-v1,warm,huffman-weights,REJECT,-3.164

@@ -443,3 +443,59 @@ GATE FAIL fuzz-whole: rc=1
 > Last Frame - scope end timestamps are not serialized against the next dispatch, so an untimed pass
 > bleeds into the previous scope. Remaining UPLOAD-VRAM gaps: Plan Last Frame +1.5, Parse Compressed
 > Blocks +1.3, Stage 1 Parse Frames +0.5, Huffman Weights +0.5; Literals now UPLOAD < VRAM.
+
+## exp-4-arena-seqwin64-v2 — FSE-arena seq kernel: per-stream LDS bitstream windows (LdsStoreCache_DwCount dwords, 128 B for _4_32) refilled by the whole wave once per 32-sequence batch; LDS budget kept at 12 KB by caching the two packed record dwords instead of (llen, mlen, offs)  [REJECT]
+
+- time 2026-12-09T19:22:19, explorer `exp-4`, class `stage`, stage `sequences`, on best `12e9ba9`
+- hypothesis: After the accepted warm, every decode-loop refill of Backward_BitBuffer_V0 in DecompressSequences_MultiStream_4_LdsOutCache_32 is still a dependent VMEM load (L2 latency on both heaps), and it is waited behind the in-order loadcnt with the FSE table loads, so each decode step pays up to ~3 serialized L2 round trips whenever any of the 8 decoding lanes refills. Serving the refills from a per-stream LDS window (dscnt, ~LDS latency) removes them. The window is refilled by all 32 lanes in one parallel burst per batch (one L2 round trip per ~32 sequences), without growing LDS or occupancy pressure.
+- verdict: **REJECT** — UPLOAD source passes -4.28% Z -4.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.57%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 687.4 | 698.4 | -1.57% | 0.81% | -2.0 |
+| UPLOAD Stage 2 | 645.2 | 656.5 | -1.72% | 0.85% | -2.1 |
+| UPLOAD Source passes | 356.6 | 372.5 | -4.28% | 1.12% | -4.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 330.8 | 325.9 | +1.52% | 0.53% | 2.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 223.5 | 239.6 | -6.74% | 1.32% | -5.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.0 | 55.2 | +1.39% | 0.81% | 1.7 |
+| UPLOAD Stage 1 | 22.0 | 21.8 | +0.96% | 0.31% | 3.0 |
+| UPLOAD Stage 0 | 15.5 | 15.5 | +0.47% | 0.34% | 1.4 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.3 | +1.13% | 0.76% | 1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.3 | 9.3 | +0.56% | 0.56% | 1.0 |
+| UPLOAD Stage 1 :: Parse Frames | 4.3 | 4.1 | +3.34% | 0.77% | 4.2 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.9 | 3.9 | +0.71% | 0.42% | 1.7 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.19% | 0.44% | 0.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.60% | 0.43% | 1.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +1.35% | 0.44% | 3.0 |
+| UPLOAD Stage 0 :: Parse Frames | 1.0 | 0.9 | +3.16% | 10.23% | 0.3 |
+| VRAM Session | 665.2 | 687.1 | -3.20% | 0.54% | -6.1 |
+
+## exp-1-hufwwarm-v1 — Huffman weights: touch the two lines below the init dword together with the init load  [REJECT]
+
+- time 2026-12-09T19:24:33, explorer `exp-1`, class `warm`, stage `huffman-weights`, on best `12e9ba9`
+- hypothesis: Each DecompressHuffmanWeights thread decodes one FSE-coded weights stream (< 128 B, so up to 3 64 B lines) backward with 32-bit refills; every refill that crosses into a new line pays a dependent PCIe round trip on UPLOAD. Touching the lines one and two below the last dword in the same burst as the init load makes those refills L2 hits (L2 retains UPLOAD reads).
+- verdict: **REJECT** — UPLOAD source passes -3.16% Z -3.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.15%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 689.8 | 697.3 | -1.15% | 0.95% | -1.2 |
+| UPLOAD Stage 2 | 647.6 | 655.4 | -1.26% | 0.99% | -1.3 |
+| UPLOAD Source passes | 357.9 | 369.3 | -3.16% | 0.97% | -3.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 331.9 | 328.0 | +1.13% | 0.94% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 224.6 | 221.7 | +1.28% | 0.84% | 1.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.9 | 55.7 | +0.39% | 1.12% | 0.3 |
+| UPLOAD Stage 1 | 21.9 | 21.7 | +0.85% | 0.36% | 2.3 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.6 | 30.1 | -48.29% | 2.41% | -38.8 |
+| UPLOAD Stage 0 | 15.5 | 15.4 | +0.63% | 0.50% | 1.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.4 | 9.3 | +1.67% | 0.88% | 1.9 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 4.1 | -0.73% | 1.30% | -0.6 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.9 | 3.9 | +0.87% | 0.54% | 1.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.92% | 0.48% | 1.9 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.73% | 0.96% | 0.8 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.12% | 0.62% | 0.2 |
+| UPLOAD Stage 0 :: Parse Frames | 1.0 | 1.1 | -12.14% | 14.72% | -0.9 |
+| VRAM Session | 689.3 | 704.6 | -2.27% | 1.98% | -1.2 |
+
+### Evaluator note (exp-4-arena-seqwin64-v2, exp-1-hufwwarm-v1)
+- exp-4 v2 (LDS windows for the arena bitstreams): Sequences +7% slower on UPLOAD and +7.8% on VRAM. This is the fourth staging/window loss in a walker kernel. Sequences is level between sources, so it is closed for this objective.
+- exp-1 hufwwarm-v1: Huffman Weights 2x slower (15.6 -> 30.1 ms) on BOTH sources. Two extra line loads in a kernel that runs ~1 lane per stream add a serialized loadcnt wait on the critical path. Its Huffman description lines are already warmed by parsewarm-v1 (a5dace1), so they were redundant. Lesson: do not re-warm lines that an earlier pass already touched.

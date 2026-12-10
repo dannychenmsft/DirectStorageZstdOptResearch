@@ -1,13 +1,13 @@
 {
- "iterations": 72,
- "accepts": 26,
+ "iterations": 73,
+ "accepts": 27,
  "last": {
-  "id": "exp-4-exseq-meta-v1",
+  "id": "exp-1-seqpendout-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 0.399,
-  "upload_z": 0.93,
-  "time": "2026-12-09T23:37:10"
+  "upload_speedup_pct": 4.912,
+  "upload_z": 4.78,
+  "time": "2026-12-09T23:40:06"
  },
- "best_commit": "39c2e64",
+ "best_commit": "ab3155f",
  "queue": []
 }

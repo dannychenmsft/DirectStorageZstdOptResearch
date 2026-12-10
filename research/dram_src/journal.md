@@ -1744,3 +1744,24 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 | UPLOAD Stage 1 | 1.8 | 1.8 | +1.59% | 4.54% | 0.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.19% | 3.81% | 0.3 |
 | VRAM Session | 101.3 | 94.5 | +7.09% | 1.07% | 6.2 |
+
+## exp-1-seqpendout-v1 — Arena sequences decode loop: deferred output - resolve repcode + LDS-cache stores of the previous sequence in a block between this step's table/window loads and their first use  [ACCEPT]
+
+- time 2026-12-09T23:40:06, explorer `exp-1`, class `latency-hiding / instr-scheduling`, stage `decompress-sequences (arena LdsOutCache kernel, timed _32_64; shared entry, all LdsOutCache variants)`, on best `9c7f6a3`
+- hypothesis: The decode loop is a serial per-lane chain: loads -> wait -> bit extraction -> repcode -> LDS stores -> next loads. Only the next state/bitpos are needed to issue the next loads; the repcode resolution (zstdgpu_UpdatePreviousAndRecomputeIncoming, ~16 VALU with 5 s_wait_alu VCC/SDST hazard stalls), the store address math and the 2 ds_stores sit on the critical path although nothing downstream of the next loads depends on them. At b128 occupancy is low (~2.3 groups/WGP), so every VALU between one step's load wait and the next step's load issue is exposed (seqcachexor: -4 VALU gave -5.6%).
+- verdict: **ACCEPT** — UPLOAD source passes +4.91% Z 4.8 (session +4.17%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 99.2 | 95.1 | +4.17% | 1.39% | 2.9 |
+| UPLOAD Stage 2 | 96.5 | 92.5 | +4.19% | 1.29% | 3.1 |
+| UPLOAD Source passes | 69.4 | 66.1 | +4.91% | 0.98% | 4.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 51.0 | 48.2 | +5.91% | 0.72% | 7.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.8 | 29.0 | +2.39% | 2.59% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.2 | +1.18% | 1.06% | 1.1 |
+| UPLOAD Stage 1 | 1.9 | 1.8 | +2.64% | 5.25% | 0.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +3.00% | 4.28% | 0.7 |
+| VRAM Session | 94.6 | 96.0 | -1.50% | 2.75% | -0.6 |
+
+### seqpendout-v1 confirm (eval VRAM arm noisy: session 1.015, Sequences 0.989)
+ab.py rep b128 6x3 vs exseq-meta build (load 18%, noisy): UPLOAD Sequences 50.7->49.3 (0.972), VRAM 50.6->47.2 (0.933); session ratios 1.016 / 0.950 dominated by ExecuteSequences swings (+7%/-3%, untouched pass). Sequences negative in all 4 arms (mean ~ -4%); accept kept.

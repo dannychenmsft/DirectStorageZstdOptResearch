@@ -51,3 +51,4 @@ exp-1-litwarmwave-v4,warm,literals,ACCEPT,0.176
 exp-1-pcbjumpwarm-v1,dep-chain,parse-compressed-blocks,REJECT,0.683
 exp-3-litprefetch-v1,dep-chain,decompress-literals,REJECT,0.065
 exp-4-seq-pacedwarm-v1,warm,sequences-arena,REJECT,-1.452
+exp-2-lit-coldstart-v1,warm,literals,REJECT,0.292

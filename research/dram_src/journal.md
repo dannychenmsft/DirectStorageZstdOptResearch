@@ -1350,3 +1350,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.30% | 0.49% | -0.6 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | +0.02% | 4.36% | 0.0 |
 | VRAM Session | 197.6 | 202.9 | -2.62% | 0.53% | -5.1 |
+
+## exp-2-lit-coldstart-v1 — Literals cold start: the warm waves issue warm round 0 at kernel start, before the Huffman table build; the decoder waves stage the weight bytes and count in LDS with one memory round trip, so the warm waves never wait on VMEM before the table is built  [REJECT]
+
+- time 2026-12-09T22:19:03, explorer `exp-2`, class `warm`, stage `literals`, on best `402f1f2`
+- hypothesis: The residual UPLOAD Literals gap at b128 is about 28 us per batch (16.2 vs 15.5 ms). Every group currently requests its first source lines only after the ~10 us table build, and those lines are the warm-round-0 burst (~1000 streams x 8 lines, about 0.8-1 MB per batch) plus each decoder's first fetch. So every decoder starts with a cold line that is queued behind the whole batch's startup burst on the link. (The timed build has the timestamp DUMMY barrier, so Literals runs alone and this is not a Sequences interaction.) If round 0 is issued at kernel start, the burst drains during the build, so most decoders' first lines are already in L2 when the decoding starts. The rest of the pacing is unchanged. The warm waves could not do this before: they take part in PreInit, whose VMEM loads (weight count, and the weights loaded twice, by the sum loop and the bits loop) would wait behind round 0 in the in-order load counter and delay the group at the PreInit barriers. So the decoder waves now stage the 128 weight bytes and the count in LDS (in the free GS_HuffmanTable region), and the warm waves do only LDS work until the post-Expand barrier.
+- verdict: **REJECT** — UPLOAD source passes +0.29% Z 1.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.24%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 200.4 | 200.0 | +0.24% | 0.24% | 1.0 |
+| UPLOAD Stage 2 | 197.5 | 197.0 | +0.25% | 0.25% | 1.0 |
+| UPLOAD Source passes | 145.6 | 145.2 | +0.29% | 0.30% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 123.1 | 122.8 | +0.21% | 0.39% | 0.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.8 | 54.8 | +0.11% | 0.42% | 0.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.1 | 16.1 | +0.30% | 0.26% | 1.1 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +0.21% | 0.22% | 0.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.16% | 0.42% | 0.4 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.1 | -1.06% | 5.59% | -0.2 |
+| VRAM Session | 199.4 | 201.8 | -1.16% | 0.25% | -4.6 |

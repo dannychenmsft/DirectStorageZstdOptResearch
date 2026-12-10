@@ -1,13 +1,13 @@
 {
- "iterations": 52,
+ "iterations": 53,
  "accepts": 16,
  "last": {
-  "id": "exp-4-seq-pacedwarm-v1",
+  "id": "exp-2-lit-coldstart-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.452,
-  "upload_z": -3.02,
-  "time": "2026-12-09T22:11:39"
+  "upload_speedup_pct": 0.292,
+  "upload_z": 0.98,
+  "time": "2026-12-09T22:19:03"
  },
- "best_commit": "80e8091",
+ "best_commit": "402f1f2",
  "queue": []
 }

@@ -1,16 +1,16 @@
 {
- "iterations": 127,
+ "iterations": 128,
  "accepts": 39,
  "last": {
-  "id": "exp-4-exseq-srclink-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 0.551,
-  "upload_z": 0.25,
-  "time": "2026-12-10T05:40:19"
+  "id": "exp-3-lit-revwindow-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -0.124,
+  "upload_z": -0.03,
+  "time": "2026-12-10T05:45:44"
  },
- "best_commit": "cb07a1a",
+ "best_commit": "a84c021",
  "queue": [
-  "exp-2-earlyes-v1",
-  "exp-3-lit-revwindow-v1"
+  "exp-1-seqdeferlen-v1",
+  "exp-2-earlyes-v1"
  ]
 }

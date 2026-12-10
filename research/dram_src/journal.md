@@ -2778,3 +2778,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +2.20% | 2.15% | 1.0 |
 | VRAM Session | 54.9 | 48.8 | +11.87% | 3.95% | 2.7 |
 - **exseq-srclink-v1 ACCEPT.** A match whose source falls inside the current group's own match bytes (ending within 128 B of the group's first match byte) joins that group. An LDS map plus a lane link loop resolve each byte's source. Load round trips on the critical frame 4035 -> 3069. ES 0.889 UPLOAD (Z 6.6) / 0.842 VRAM; session 0.951 / 0.894. UPLOAD session is about 50 ms. New best.
+
+## exp-3-lit-revwindow-v1 — Literals: bit-reversed Huffman window, so each peek is one v_and with the table base folded into ds_load offset  [REJECT]
+
+- time 2026-12-10T05:45:44, explorer `exp-3`, class `instr-reduction/chain-cut`, stage `Stage 2 Decompress Literals (decode chain)`, on best `a84c021`
+- hypothesis: Each Literals decode was ds_load -> s_wait_dscnt -> v_lshlrev_b64(window,entry) -> v_lshrrev_b32(32-mb) -> v_lshl_add_u32(idx,2,0x938) -> ds_load: 3 dependent VALU per symbol (12 per dword) on the serial chain. If every loaded U64 is bit-reversed once (2 v_bfrev, off the chain, after the data2 wait), the stream is in increasing bit order. The window can then start 2 bits below the next code, so the next code masked in place IS the table byte offset. Each decode becomes v_lshrrev_b64 + v_and_b32 0x1ffc, with the base 0x938 folded into the ds_load offset field: 2 dependent VALU per symbol. By the in-order model that is -1 dependent VALU per symbol (-4 per dword) on the Lit chain. The quad loop is also 9 instructions shorter, which pays while Literals shares SIMDs with Sequences (lit-entrysum and lit-unroll4 lesson).
+- verdict: **REJECT** — UPLOAD source passes -0.12% Z -0.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.18%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 52.6 | 52.3 | -0.18% | 3.89% | -0.0 |
+| UPLOAD Stage 2 | 50.0 | 49.7 | +0.05% | 3.77% | 0.0 |
+| UPLOAD Source passes | 32.5 | 32.3 | -0.12% | 4.06% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.8 | 27.5 | +0.66% | 3.65% | 0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 20.1 | 20.0 | -0.27% | 3.64% | -0.1 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -3.91% | 6.30% | -0.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -3.03% | 5.59% | -0.6 |
+| VRAM Session | 55.6 | 63.1 | -13.83% | 10.60% | -1.5 |
+- lit-revwindow-v1 note: the Literals bit-reversed U64 window plus bit-reversed 2048-entry table, so a peek is one v_and (4-dword loop 234 -> 225 instructions, VGPRs 40 -> 38). Eval: span 0.994 UPLOAD, VRAM noisy 1.16. 6-session: session 1.061 / 1.109; span 1.058 / 1.112; even the unchanged ES read 1.063 / 1.101 -> REJECT. The candidate consistently ran slower everywhere in both rounds; a possible cause is the larger LDS table prologue/occupancy. Not investigated further.

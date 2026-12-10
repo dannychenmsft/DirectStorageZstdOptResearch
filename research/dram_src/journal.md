@@ -1222,3 +1222,22 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.90% | 0.34% | 2.6 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.3 | -5.54% | 3.43% | -1.7 |
 | VRAM Session | 205.3 | 200.5 | +2.40% | 0.56% | 4.2 |
+
+## exp-1-litwarmwave-v2 — Literals: rolling warm waves - warm 32-line (4 KB) rounds per stream just ahead of each decoder's published refill position (LDS ds_min cursor in the dead PreInit region), instead of one up-front backward walk  [ACCEPT]
+
+- time 2026-12-09T21:50:26, explorer `exp-1`, class `warm`, stage `literals`, on best `3dbf9eb`
+- hypothesis: At rep b128 the Literals gap (UPLOAD 22.9 vs VRAM 16.4 ms) is in-decode: lines warmed once at kernel start (litwarmwave-v1) are evicted by the output traffic of Literals + concurrent Sequences before long streams reach them, then re-missed one serial 8 B fetch at a time over PCIe (same mechanism as exp-2 seq-refillwarm). Warming each stream in 4 KB rounds paced to the decoder keeps the next lines in L2 just before use.
+- verdict: **ACCEPT** — UPLOAD source passes +2.55% Z 7.0 (session +1.81%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 204.6 | 200.9 | +1.81% | 0.33% | 5.4 |
+| UPLOAD Stage 2 | 201.6 | 198.0 | +1.84% | 0.33% | 5.4 |
+| UPLOAD Source passes | 150.3 | 146.5 | +2.55% | 0.36% | 7.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 121.1 | 122.1 | -0.82% | 0.40% | -2.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.3 | 54.4 | -0.20% | 0.31% | -0.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 22.8 | 17.8 | +27.48% | 0.21% | 104.7 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.06% | 0.42% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.13% | 0.53% | 0.2 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.3 | 1.1 | +11.52% | 4.29% | 2.4 |
+| VRAM Session | 202.4 | 200.5 | +0.97% | 0.55% | 1.7 |

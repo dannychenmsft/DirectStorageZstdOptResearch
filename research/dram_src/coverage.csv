@@ -45,3 +45,4 @@ exp-2-seq-refillwarm-v1,deep-prefetch,sequences,ACCEPT,3.606
 exp-1-litwarmwave-v1,warm,literals,ACCEPT,1.631
 exp-3-pcblitwarm-v1,cross-stage-warm,parse-compressed-blocks -> decompress-literals,REJECT,-1.236
 exp-2-seq-warmtrim-v1,warm,sequences,ACCEPT,1.612
+exp-1-litwarmwave-v2,warm,literals,ACCEPT,2.552

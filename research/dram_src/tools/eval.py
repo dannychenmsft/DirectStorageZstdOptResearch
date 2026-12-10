@@ -174,7 +174,14 @@ def main():
         return finish('REJECT', f'out of scope: {bad}')
     if git('status', '--porcelain', *SCOPE_PATHS).stdout.strip():
         return finish('ERROR', 'evaluator tree zstd/zstdgpu is dirty')
+    git('update-index', '-q', '--really-refresh')
     a = git('apply', '--3way', '--whitespace=nowarn', patch)
+    if a.returncode != 0 and 'does not match index' in a.stderr:
+        # Racily-clean index entries (CRLF files just rewritten by checkout) make --3way refuse; retry once.
+        revert()
+        time.sleep(2)
+        git('update-index', '-q', '--really-refresh')
+        a = git('apply', '--3way', '--whitespace=nowarn', patch)
     if a.returncode != 0 or '<<<<<<<' in git('diff').stdout:
         return finish('REJECT', 'patch does not apply on current best: ' + (a.stderr.strip()[:400]))
     print('building...', flush=True)

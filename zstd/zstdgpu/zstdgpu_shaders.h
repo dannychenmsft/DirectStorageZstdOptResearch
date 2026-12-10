@@ -3388,8 +3388,10 @@ static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, u
 
 #ifdef __hlsl_dx_compiler
 static const uint32_t kzstdgpu_WarmLinesPerLane = 16u;
+// The lines touched are 128 B, the L2 line size, on the premise that a miss fills the whole line (both 64 B halves).
+static const uint32_t kzstdgpu_WarmLineShift = 7u;
 
-// Touches every 64 B line of the source segments of the wave's first `segmentsPerWave` lanes (`src` in `active`
+// Touches every L2 line of the source segments of the wave's first `segmentsPerWave` lanes (`src` in `active`
 // lanes) with a few bursts of `kzstdgpu_WarmLinesPerLane` loads per lane: each lane loads a chunk of that many
 // consecutive lines of one segment, the chunks of all segments dealt to the lanes in order, so the source
 // latency is paid once per burst here rather than by each dependent load of a serial decoder of the segment.
@@ -3403,14 +3405,14 @@ static uint32_t zstdgpu_WarmSegmentLines(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
 {
     const uint32_t kChunk = kzstdgpu_WarmLinesPerLane;
     const uint32_t first = src.offs & ~3u;
-    const uint32_t lineBeg = src.offs >> 6u;
-    const uint32_t lineCnt = (active && src.size > 0u) ? ((src.offs + src.size - 1u) >> 6u) - lineBeg + 1u : 0u;
+    const uint32_t lineBeg = src.offs >> kzstdgpu_WarmLineShift;
+    const uint32_t lineCnt = (active && src.size > 0u) ? ((src.offs + src.size - 1u) >> kzstdgpu_WarmLineShift) - lineBeg + 1u : 0u;
     const uint32_t chunkPrefix = WavePrefixSum((lineCnt + kChunk - 1u) / kChunk);
     const uint32_t chunkTotal = WaveActiveSum((lineCnt + kChunk - 1u) / kChunk);
     // Line `l = chunk * kChunk + k` of the wave's chunk space, owned by the segment `s`, is valid below
-    // `lineEnd[s]` and starts at `max(l * 64 + lineDelta[s], first[s])`.
+    // `lineEnd[s]` and starts at `max((l << kzstdgpu_WarmLineShift) + lineDelta[s], first[s])`.
     const uint32_t lineEnd = chunkPrefix * kChunk + lineCnt;
-    const uint32_t lineDelta = (lineBeg - chunkPrefix * kChunk) << 6u;
+    const uint32_t lineDelta = (lineBeg - chunkPrefix * kChunk) << kzstdgpu_WarmLineShift;
     const uint32_t fallback = WaveReadLaneFirst(first);
 
     uint32_t acc = 0;
@@ -3436,7 +3438,7 @@ static uint32_t zstdgpu_WarmSegmentLines(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
         [unroll] for (uint32_t k = 0; k < kChunk; ++k)
         {
             const uint32_t lineIdx = chunk * kChunk + k;
-            const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << 6u) + ownDelta, ownFirst) : fallback;
+            const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << kzstdgpu_WarmLineShift) + ownDelta, ownFirst) : fallback;
             acc |= zstdgpu_ByteOffsetLoadU32(buffer, addr);
         }
     }
@@ -3445,7 +3447,7 @@ static uint32_t zstdgpu_WarmSegmentLines(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
 
 // Per-lane state of a wave touching the lines of its segments as `zstdgpu_WarmSegmentLines` does. Line
 // `l = chunk * kChunk + k` of the wave's chunk space, owned by the segment `s`, is valid below `lineEnd[s]` and
-// starts at `max(l * 64 + lineDelta[s], first[s])`.
+// starts at `max((l << kzstdgpu_WarmLineShift) + lineDelta[s], first[s])`.
 struct zstdgpu_WarmSegmentMap
 {
     uint32_t first;
@@ -3459,15 +3461,15 @@ struct zstdgpu_WarmSegmentMap
 static zstdgpu_WarmSegmentMap zstdgpu_WarmSegmentLines_Map(zstdgpu_OffsetAndSize src, bool active)
 {
     const uint32_t kChunk = kzstdgpu_WarmLinesPerLane;
-    const uint32_t lineBeg = src.offs >> 6u;
-    const uint32_t lineCnt = (active && src.size > 0u) ? ((src.offs + src.size - 1u) >> 6u) - lineBeg + 1u : 0u;
+    const uint32_t lineBeg = src.offs >> kzstdgpu_WarmLineShift;
+    const uint32_t lineCnt = (active && src.size > 0u) ? ((src.offs + src.size - 1u) >> kzstdgpu_WarmLineShift) - lineBeg + 1u : 0u;
 
     zstdgpu_WarmSegmentMap map;
     map.first = src.offs & ~3u;
     map.chunkPrefix = WavePrefixSum((lineCnt + kChunk - 1u) / kChunk);
     map.chunkTotal = WaveActiveSum((lineCnt + kChunk - 1u) / kChunk);
     map.lineEnd = map.chunkPrefix * kChunk + lineCnt;
-    map.lineDelta = (lineBeg - map.chunkPrefix * kChunk) << 6u;
+    map.lineDelta = (lineBeg - map.chunkPrefix * kChunk) << kzstdgpu_WarmLineShift;
     map.fallback = WaveReadLaneFirst(map.first);
     return map;
 }
@@ -3498,7 +3500,7 @@ static void zstdgpu_WarmSegmentLines_Load(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer
     [unroll] for (uint32_t k = 0; k < kChunk; ++k)
     {
         const uint32_t lineIdx = chunk * kChunk + k;
-        const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << 6u) + ownDelta, ownFirst) : map.fallback;
+        const uint32_t addr = lineIdx < ownEnd ? zstdgpu_MaxU32((lineIdx << kzstdgpu_WarmLineShift) + ownDelta, ownFirst) : map.fallback;
         lines[k] = zstdgpu_ByteOffsetLoadU32(buffer, addr);
     }
 }

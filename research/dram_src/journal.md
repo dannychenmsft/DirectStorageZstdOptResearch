@@ -2670,3 +2670,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +5.55% | 2.47% | 2.1 |
 | VRAM Session | 57.6 | 55.2 | +4.13% | 2.73% | 1.5 |
 - **exseq-warmwave-v1 ACCEPT-OVERRIDE (code 925d72f).** A second wave per ES frame, paced by the executor's batch position published in LDS, reads ahead one batch of far match lines (67% of groups read more than 16 KB back) and first-touch literal lines, on its own load counter. The executor gains only one LDS store per batch; 38 VGPRs. ES ratios: UPLOAD 0.917 (eval), 1.003, 0.937; VRAM 0.945, 0.980, 0.993. Session means 0.991 / 0.994. The box was noisy (the null arm moved +-3%), but ES was <= 1.003 in all 6 measurements -> keep on aggregate. Lesson: a cache-warming companion wave beats in-wave prefetch, because the executor's wait counters stay clean. New best.
+
+## exp-3-lit-entrysum-v1 — Literals interior loop: bitPos accumulates whole table entries (v_add3), symbols packed by 2 v_perm; loop 73 -> 63 instructions  [REJECT]
+
+- time 2026-12-10T04:51:00, explorer `exp-3`, class `instr-reduction`, stage `Decompress Literals (Lit+Seq span; Literals interior 4-decode loop)`, on best `dd96145`
+- hypothesis: Option (a) instruction cut. Per dword the loop spends 4 v_bfe + 4 v_add extracting and summing bitcnts, a v_cmp/v_add/v_cndmask for the bitPos wrap, and 5 ops packing the 4 symbol bytes. Table entries are symbol << 8 | bitcnt (16-bit clean), and bitPos + 4 bitcnts < 64 + 44 < 128, so summing whole entries keeps bits [0, 8) exact (symbol bits never carry down): bit 6 is the data0-consumed test and bits [0, 6) the new bitPos. Symbols pair as (e0 >> 8 & 0xff) | (e1 & 0xff00), one v_perm per pair.
+- verdict: **REJECT** — UPLOAD source passes -1.50% Z -0.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.73%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 57.8 | 58.5 | -1.73% | 4.01% | -0.4 |
+| UPLOAD Stage 2 | 55.3 | 56.0 | -1.68% | 3.97% | -0.4 |
+| UPLOAD Source passes | 33.0 | 33.3 | -1.50% | 4.06% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.4 | 28.6 | -1.12% | 3.87% | -0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 24.8 | 25.2 | -2.07% | 3.99% | -0.5 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -2.32% | 4.59% | -0.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -1.62% | 4.16% | -0.4 |
+| VRAM Session | 55.3 | 56.7 | -2.50% | 1.84% | -1.4 |
+- **lit-entrysum-v1 ACCEPT-OVERRIDE (code 60ad62f).** The Literals interior loop adds whole table entries (symbol<<8|bitcnt) with v_add3 (the low byte stays exact, at most 107) and packs symbols with v_perm. Loop 73 -> 63 instructions, 38 VGPRs, chains unchanged. The eval read 1.011 / 1.023 while the unchanged ES drifted +2-3% (run drift). 6-session confirmation: span 0.972 / 0.978, session 0.974 / 0.984. Kept as an instruction cut that is faster in the confirmation. New best.

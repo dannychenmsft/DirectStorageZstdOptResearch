@@ -1,14 +1,14 @@
 {
- "iterations": 121,
+ "iterations": 122,
  "accepts": 37,
  "last": {
-  "id": "exp-4-exseq-warmwave-v1",
+  "id": "exp-3-lit-entrysum-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.935,
-  "upload_z": 0.54,
-  "time": "2026-12-10T04:46:16"
+  "upload_speedup_pct": -1.498,
+  "upload_z": -0.37,
+  "time": "2026-12-10T04:51:00"
  },
- "best_commit": "94921b8",
+ "best_commit": "dd96145",
  "queue": [
   "exp-1-seqstageskip-v1"
  ]

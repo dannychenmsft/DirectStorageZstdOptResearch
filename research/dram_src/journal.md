@@ -2028,3 +2028,21 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 | UPLOAD Stage 1 | 2.0 | 2.1 | -5.93% | 5.81% | -1.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -5.31% | 5.06% | -1.1 |
 | VRAM Session | 70.4 | 65.5 | +7.00% | 3.50% | 1.9 |
+
+## exp-3-pcbfsewin-lds-v1 — Parse Compressed Blocks: FSE table descriptions parsed from a per-lane LDS-staged window (zero global waits in the parse loop)  [REJECT]
+
+- time 2026-12-10T00:58:54, explorer `exp-3`, class `dep-chain`, stage `parse-compressed-blocks`, on best `acc01de`
+- hypothesis: PCB is latency/serial-chain bound (~45-64 us per batch, flat across batch sizes). In zstdgpu_ParseFseHeader each lane refills its Forward_BitBuffer every few symbols; the refills are divergent across the 32 blocks of a wave, so nearly every symbol iteration of the wave contains some lane's global_load_b32 followed by s_wait_loadcnt 0 (baseline ISA: refill block inside the ~170-instr loop). Across the 4 descriptions (HufW, LL, OF, ML) that is on the order of 100 exposed L2/PCIe round trips per wave. Staging 24 dwords (96 B, covers every description except near-max ones) per lane with independent loads costs ONE round trip per description; the loop then peeks bits from LDS (2 ds_load_b32 + dscnt wait, ~45 VALU) and has no global wait on its main path. Differs from exp-4 pcb-fsewin-v1 (4-dword register lookahead, neutral because some lane still loaded in ~87% of iterations) and exp-2 fwdwin32 (register window, lost to dynamic indexing): the window is in LDS, so indexing is free and the loop never waits on loadcnt.
+- verdict: **REJECT** — UPLOAD source passes -2.30% Z -0.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -2.68%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 70.2 | 72.0 | -2.68% | 4.16% | -0.7 |
+| UPLOAD Stage 2 | 67.6 | 69.4 | -2.70% | 4.05% | -0.7 |
+| UPLOAD Source passes | 41.4 | 42.4 | -2.30% | 3.96% | -0.6 |
+| UPLOAD Stage 2 :: Decompress Literals | 33.8 | 36.7 | -8.10% | 3.90% | -2.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.7 | 29.6 | -3.24% | 4.48% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.9 | 0.5 | +304.65% | 10.50% | 7.2 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -0.97% | 6.06% | -0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.24% | 5.16% | 0.0 |
+| VRAM Session | 68.2 | 69.3 | -1.84% | 4.33% | -0.4 |

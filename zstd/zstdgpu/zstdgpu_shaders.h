@@ -4565,8 +4565,13 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
 #if kzstdgpu_DecompressSequences_LdsDecode
     // They end past the window only if the extra bits take more than 38 of its bits. So, if the extra bits take 32 or more,
     // the state bits are read from the window's low half and the 32 bits below it, which hold them all, with the same
-    // shift modulo 64: the step neither branches to a load nor waits on a selection by the full bit count.
-    const uint64_t restWindow = (bitcntValues & 32u) != 0u ? ((window << 32u) | windowBelow) : window;
+    // shift modulo 64: the step neither branches to a load nor waits on a selection by the full bit count. The selection is
+    // made by a mask, bit 5 of the extra bit count spread to all bits, rather than by a comparison whose lane mask it would
+    // wait for (see `zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect`).
+    const uint32_t restSelect = (uint32_t)((int32_t)(bitcntValues << 26u) >> 31u);
+    const uint32_t restWindowHi = ((uint32_t)window & restSelect) | ((uint32_t)(window >> 32u) & ~restSelect);
+    const uint32_t restWindowLo = (windowBelow & restSelect) | ((uint32_t)window & ~restSelect);
+    const uint64_t restWindow = ((uint64_t)restWindowHi << 32u) | restWindowLo;
     const uint32_t restBits = (uint32_t)(restWindow >> (((bitcntValues & 32u) - bitcnt) & 63u));
 #else
     ZSTDGPU_UNUSED(windowBelow);
@@ -4589,6 +4594,37 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
 
     zstdgpu_Backward_SeqBitReader_Skip(reader, bitcnt);
 }
+
+// `zstdgpu_UpdatePreviousAndRecomputeIncoming`, with each selection made by a mask of all ones or all zeros rather than by
+// a comparison. On the GPU, a comparison writes a lane mask to scalar registers, and the selection reading it waits for
+// the comparison to complete; the decode step runs this alongside its serial chain, which then waits too. A sequence's
+// literal length is below 2^18 and its offset below 2^29 (see `zstdgpu_PackSeqArenaElem`), so each difference below is
+// small and its sign, spread by an arithmetic shift, is the result of the comparison it replaces. An offset of 4 or more
+// is not a repeat offset, and with or without the literal length's adjustment, it shifts the three offsets.
+static uint32_t zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(ZSTDGPU_PARAM_INOUT(uint32_t) offset1,
+                                                                      ZSTDGPU_PARAM_INOUT(uint32_t) offset2,
+                                                                      ZSTDGPU_PARAM_INOUT(uint32_t) offset3,
+                                                                      uint32_t offset,
+                                                                      uint32_t llen)
+{
+    ZSTDGPU_ASSERT(offset < (1u << 29u) && llen < (1u << 31u));
+    const uint32_t offsetAdj = offset + ((llen - 1u) >> 31u);
+    const uint32_t isRep = (uint32_t)((int32_t)(offset - 4u) >> 31u);
+    const uint32_t adjAtLeast2 = (uint32_t)((int32_t)(1u - offsetAdj) >> 31u);
+    const uint32_t adjAtLeast3 = (uint32_t)((int32_t)(2u - offsetAdj) >> 31u);
+    const uint32_t adjAtLeast4 = (uint32_t)((int32_t)(3u - offsetAdj) >> 31u);
+
+    const uint32_t repOffset12 = (offset2 & adjAtLeast2) | (offset1 & ~adjAtLeast2);
+    const uint32_t repOffset34 = (zstdgpu_SubtractByteFromSeqOffset(offset1) & adjAtLeast4) | (offset3 & ~adjAtLeast4);
+    const uint32_t repOffset = (repOffset34 & adjAtLeast3) | (repOffset12 & ~adjAtLeast3);
+    const uint32_t encodedOffset = (repOffset & isRep) | (offset & ~isRep);
+
+    offset3 = (offset2 & adjAtLeast3) | (offset3 & ~adjAtLeast3);
+    offset2 = (offset1 & adjAtLeast2) | (offset2 & ~adjAtLeast2);
+    offset1 = encodedOffset;
+    return encodedOffset;
+}
+
 /**
  *  A sequence stream with no sequences belongs to an "entropy only" block -- one that sits before
  *  the decoded window and was parsed solely so the entropy tables it defines are available to
@@ -5521,7 +5557,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const uint32_t tableElemMLen = ZSTDGPU_SEQ_TABLE_LOAD(stateMLen);
 
                 {
+#if kzstdgpu_DecompressSequences_LdsDecode
+                    pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(offset1, offset2, offset3, pendOffs, pendLLen);
+#else
                     pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, pendOffs, pendLLen);
+#endif
                     totalMLen += pendMLen;
 
                     const uint32_t pendIdxInCache = storeCacheThreadOffset + (zstdgpu_MinU32(seqIdxInBatch - 1u, cacheDwordsPerStream - 1u) ^ storeCacheSwizzle);

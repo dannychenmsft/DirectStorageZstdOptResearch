@@ -944,3 +944,27 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 
 > Evaluator note: the two earlier nextdw 'build failed' / 'missing patch' ledger rows were tool artefacts (stray staged WarmSource.hlsl from a --3way apply that revert() did not unstage; fixed in e3eaf56). The re-run on clean HEAD ACCEPTED (a994151): UPLOAD Decompress Sequences 221.0->207.7 ms (-6.0%), VRAM 227.6->218.1 ms. Lesson: cutting a serial dependent-fetch round trip in the arena inner loop wins even at full occupancy, unlike per-lane fetch-ahead.
 
+
+## exp-2-stage0-fsthdrwarm-v1 — Stage 0: new tiny [Parse Frames :: Warm Frame Starts] dispatch (ParseFrames SRT, own RS/PSO), issued first in Stage 0 with no barrier, loads each frame's FramesRefs entry and its first-line + first-block-header source dwords so Count Blocks' frame-start chain hits L2  [ACCEPT]
+
+- time 2026-12-09T20:30:57, explorer `exp-2`, class `warm`, stage `stage0-count`, on best `1c821e2`
+- hypothesis: Count Blocks (one lane per frame, 12 lanes in lockstep) opens each frame with a dependent chain: FramesRefs (VRAM) -> Skip dword (source line 0 miss) -> magic/frame header -> first block header hdrLo/hdrHi, which reaches offs+~28 and so crosses into a second 128 B line for at least one of the 12 lanes in ~95% of batches (1-(100/128)^12). That is ~2 exposed source misses + 1 FramesRefs miss per batch before the first hop (~3 of the ~13-read critical chain estimated earlier; ~0.73 us UPLOAD-VRAM delta per hop, ~1.8 us UPLOAD miss vs ~0.4 us L2 hit). All of those addresses are known from FramesRefs alone, so they can be issued before Count Blocks, overlapping Init Resources + the 6 memsets that run before the Count Blocks barrier. L2 retains UPLOAD reads (exp-1 arenawarm).
+- verdict: **ACCEPT** — pass-level: Stage 0 (us) +10.27% Z 35.2; source passes +0.73% Z 1.8, session +0.56%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 653.7 | 649.9 | +0.56% | 0.42% | 1.3 |
+| UPLOAD Stage 2 | 619.3 | 616.8 | +0.40% | 0.43% | 0.9 |
+| UPLOAD Source passes | 328.3 | 325.9 | +0.73% | 0.41% | 1.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 325.3 | 324.0 | +0.39% | 0.54% | 0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 207.0 | 206.1 | +0.42% | 0.49% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.0 | 54.8 | +0.33% | 0.59% | 0.6 |
+| UPLOAD Stage 1 | 19.1 | 19.0 | +0.67% | 0.35% | 1.9 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.0 | 11.9 | +0.47% | 0.47% | 1.0 |
+| UPLOAD Stage 0 | 10.6 | 9.6 | +10.27% | 0.26% | 35.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.2 | 9.1 | +0.51% | 0.49% | 1.0 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.38% | 0.27% | 1.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.05% | 0.34% | -0.2 |
+| UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.6 | +0.90% | 0.72% | 1.3 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.79% | 0.21% | 3.7 |
+| VRAM Session | 653.0 | 659.4 | -0.97% | 0.41% | -2.4 |

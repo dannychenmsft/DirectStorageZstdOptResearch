@@ -1721,3 +1721,8 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 | UPLOAD Stage 1 | 1.8 | 1.8 | -0.98% | 4.05% | -0.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -0.58% | 3.53% | -0.2 |
 | VRAM Session | 107.5 | 102.3 | +5.04% | 1.77% | 2.7 |
+
+### arena32-v1 cross-config check (prev = seqelem-v1 build), ab.py 6 sessions x 3 runs, new/prev
+- rep b512: UPLOAD session 42.8->41.8 (0.975, se 0.028), VRAM 44.0->41.8 (0.957, se 0.06); Sequences -6%/-10%. No regression from the extra table builds.
+- rep b32: UPLOAD 316.0->290.5 (0.919), VRAM 308.4->288.4 (0.935); Sequences -14.5%/-13.6%.
+- lat_list b12: UPLOAD 495.6->490.2 (0.990), VRAM 484.1->486.1 (1.004); Sequences -3.0%/-1.8%; neutral session.

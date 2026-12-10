@@ -226,7 +226,10 @@ def main():
         return finish('ACCEPT', f"UPLOAD source passes {s['speedup_pct']:+.2f}% Z {s['z']:.1f} (session {ss['speedup_pct']:+.2f}%)")
     # Pass-level path: the remaining UPLOAD-vs-VRAM gaps are single passes worth <1% of a session, and
     # paired per-pass ratios are far less noisy than session totals (clock drift in unchanged passes).
-    wins = [(k, v) for k, v in pass_cols(up) if v['speedup_pct'] >= PASS_MIN_GAIN and v['z'] >= PASS_MIN_Z]
+    # Literals and Sequences run concurrently (litseqoverlap), so their scopes trade time with each other
+    # and with the next scope; a win there is not evidence on its own.
+    wins = [(k, v) for k, v in pass_cols(up) if v['speedup_pct'] >= PASS_MIN_GAIN and v['z'] >= PASS_MIN_Z
+            and not any(o in k for o in OVERLAPPED_SCOPES)]
     if wins:
         if not pv:
             return finish('ERROR', 'pass-level win but VRAM guard could not run; re-evaluate')
@@ -248,6 +251,7 @@ def main():
 
 
 PASS_MIN_GAIN, PASS_MIN_Z, PASS_MAX_LOSS, VRAM_PASS_MAX_LOSS, PASS_MIN_MS = 3.0, 5.0, 1.0, 2.0, 2.0
+OVERLAPPED_SCOPES = ('Decompress Literals', 'Decompress Sequences')
 
 
 def pass_cols(st):

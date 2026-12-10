@@ -1,15 +1,13 @@
 {
- "iterations": 81,
- "accepts": 30,
+ "iterations": 82,
+ "accepts": 31,
  "last": {
-  "id": "exp-1-hufpair-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -2.986,
-  "upload_z": -4.41,
-  "time": "2026-12-10T00:07:16"
+  "id": "exp-3-seq-ldsdecode-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 1.319,
+  "upload_z": 1.24,
+  "time": "2026-12-10T00:09:20"
  },
- "best_commit": "ccf5670",
- "queue": [
-  "exp-3-seq-ldsdecode-v1"
- ]
+ "best_commit": "e820c2f",
+ "queue": []
 }

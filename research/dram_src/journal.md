@@ -1908,3 +1908,29 @@ MEASUREMENT NOTE: from here on, per-pass Literals/Sequences times are overlapped
 | UPLOAD Stage 1 | 1.7 | 1.7 | -1.01% | 3.05% | -0.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.79% | 2.41% | -0.3 |
 | VRAM Session | 75.3 | 76.4 | -1.44% | 0.33% | -4.4 |
+
+## exp-3-seq-ldsdecode-v1 — exp-3-seq-ldsdecode-v1  [ACCEPT]
+
+- time 2026-12-10T00:09:20, explorer `exp-3`, class `lds-decode`, stage `Decompress Sequences (MultiStream_64_LdsOutCache_128, the timed arena kernel)`, on best `a4d9557`
+- hypothesis: The per-sequence chain in lane 0 is serial: window -> state-table load -> next state. Today each link waits for VMEM (arena tables, source window) at ~L0/L2 hit latency, which is 100+ cycles. LDS loads are ~tens of cycles, so the critical path per sequence shrinks on BOTH UPLOAD and VRAM. Sequences is the long pole that Literals now overlaps, so expect session/source-pass gains. This differs from exp-4 arena-seqwin64-v2 (REJECT), which staged windows only, in the old _4_32 lockstep kernel with the V0 bit buffer, and kept the tables in VMEM. Here BOTH the tables and the window are in LDS, in the 1-stream-per-wave serial kernel. Cost: LDS per group 3 KB -> 16 KB, VGPRs 44 -> 51, ISA 12.2 -> 13.7 KB, and 1.5 KB restaged per stream per phase (L2 hits via the existing refill warm). Risk: at 16 KB/group, about 4 groups per CU co-reside, which may limit overlap with the concurrently running Literals kernel (10.5 KB) under litseqoverlap, and occupancy at b512. Validation: RGA ISA shows the loop as 121 instr (baseline 122) with 0 VMEM; shadercheck 38/38 shaders; C++ /Zs /W4 compiles in 4 configs (default, FseArena=0, WarmSrc=0, knob-on); a CPU equivalence test of the knob-on reader+stage+table copy against an independent bit-by-bit reader: 7.8M sequences / 99K phases, lanes 64/32/1, worst-case 86-bit sequences, segments at the buffer start, guard-paged source and stage, plus 3.7M corrupt-stream sequences with no OOB. 6 injected mutations were all caught.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: Decompress Literals (us) +10.45% Z 7.5; source passes +1.32% Z 1.2, session +1.43%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 78.9 | 77.7 | +1.43% | 1.21% | 1.2 |
+| UPLOAD Stage 2 | 76.2 | 75.2 | +1.29% | 1.14% | 1.1 |
+| UPLOAD Source passes | 49.8 | 49.1 | +1.32% | 1.05% | 1.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 44.6 | 40.4 | +10.45% | 1.26% | 7.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 29.1 | 28.6 | +1.60% | 1.64% | 1.0 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +6.00% | 3.93% | 1.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +5.11% | 3.37% | 1.4 |
+| VRAM Session | 76.8 | 74.6 | +2.94% | 1.02% | 2.8 |
+
+### seq-ldsdecode-v1: ACCEPT (pass-level on overlapped scope) -> re-judged on session evidence; KEPT
+eval accepted on 'Decompress Literals' -10.45% Z 7.5, but after litseqoverlap that scope spans Literals+Sequences and trades time with the next scope; session only +1.43% Z 1.2.
+Session confirmation (ab.py, new/prev = litseqoverlap build), UPLOAD / VRAM:
+- rep b128 6x3: 0.995 / 0.987 (se ~2.3%)
+- rep b512 6x3: 0.943 / 0.897 (se 2.7/5.1%); 8x3 rerun: 0.946 / 0.994 (se 2.0/1.3%)
+- rep b32 6x3: 0.984 / 0.987 (se ~1.4%)
+8/8 arms faster, mean ~ -3.1%, no config slower -> kept (decode loop now 0 VMEM loads; LDS 3->16 KB per group).
+GATE AMENDMENT: the pass-level win path now ignores the overlapped 'Decompress Literals' / 'Decompress Sequences' scopes (OVERLAPPED_SCOPES in eval.py). Literals/Sequences proposals must win on UPLOAD source passes / session.

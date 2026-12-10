@@ -80,3 +80,4 @@ exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress L
 exp-2-litseqoverlap-v1,launch-shape / cross-pass concurrency,stage2: Decompress Literals + Decompress Sequences,ACCEPT,23.544
 exp-4-exseq-grpsched-v1,alu,execute-sequences,REJECT,0.144
 exp-1-hufpair-v1,instr,InitHuffmanTableAndDecompressLiterals,REJECT,-2.986
+exp-3-seq-ldsdecode-v1,lds-decode,"Decompress Sequences (MultiStream_64_LdsOutCache_128, the timed arena kernel)",ACCEPT,1.319

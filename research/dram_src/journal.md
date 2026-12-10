@@ -3056,3 +3056,26 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 48.1 | 55.0 | -13.57% | 13.78% | -1.1 |
 
 - laststore-v1 note: the last match group's loads now run alongside the next batch's pre-pass, and the warm-wave margin is now b-3. Eval run was noisy (se 6-14%; Seq moved 14% though unchanged). 6-session confirmation: ES 1.011 / 1.024, session 1.041 / 1.031 (UPLOAD / VRAM) -> **REJECT**. Moving loads earlier in ES again fails to cut time. The tighter warm-wave margin (b-3) may also have cost warm coverage.
+
+## exp-4-exseq-warmpar-v1 — ES warm wave: issue all 5 per-batch warm loads at once (branchless OOB-index select) instead of one serialized round trip per line  [REJECT]
+
+- time 2026-12-10T07:37:29, explorer `exp-4`, class `latency (warm wave only)`, stage `ExecuteSequences (warm wave)`, on best `2fed56c`
+- hypothesis: RGA shows the warm wave's per-batch warm loads are SERIALIZED: each `if (touch) warm |= load` has its v_or inside the branch, so SC emits s_wait_loadcnt 0x0 after every line load (4 match lines + 1 literal line). A batch therefore costs the warm wave 1 record RT plus about 3 to 5 serial warm RTs, while the executor spends about 5.8 RTs per batch on critical frames. The warm wave barely keeps pace and is often late: it starts warming batch b only when b-1 starts, and its later lines land after the executor needs them. With all loads in flight at once, warming completes about 1 RT after b-1 starts. That gives about 4 RTs more lead and keeps the warm wave from lagging, so more of the executor's group and literal loads hit warmed lines. The executor wave is untouched.
+- verdict: **REJECT** — UPLOAD source passes +0.90% Z 0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.64%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 46.4 | 46.0 | +0.64% | 0.90% | 0.7 |
+| UPLOAD Stage 2 | 43.9 | 43.6 | +0.53% | 0.90% | 0.6 |
+| UPLOAD Source passes | 28.4 | 28.1 | +0.90% | 0.95% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 23.9 | 23.7 | +0.60% | 0.92% | 0.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 18.0 | 17.9 | +0.22% | 0.93% | 0.2 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +1.82% | 2.34% | 0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.56% | 1.93% | 0.8 |
+| VRAM Session | 45.1 | 44.1 | +2.06% | 1.69% | 1.2 |
+
+- warmpar-v1 note: all five warm-wave loads are now issued unconditionally, with lines not to touch sent to index ~0u. ES 0.998 / 0.974, session 0.994 / 0.980 (UPLOAD / VRAM extension). This misses the gate (source passes +0.90% Z 0.9) -> **REJECT**. The trend is mildly positive, but the change depends on typed out-of-range loads returning 0, which holds only for descriptor-bound buffers, so it carries a portability risk for no clear gain. Worth revisiting with in-range clamped indices if ES becomes the limiter again.
+
+## PAUSED 2026-12-10 (user request)
+
+Code best is 24c0b8d. Rep b128 session went from 211.6 ms (UPLOAD) / 197.5 ms (VRAM) when this workload was adopted to about 45-49 ms in both arms; the DRAM penalty is within noise. Explorer ideas in progress at pause, not implemented: exp-1-seqwin64 (64-bit shifts on overlapping register pairs replace the 3-op funnels; about -6 post-wait ops in Seq lane-0); exp-2-seqlpt-v1 (in-kernel longest-first ordering of streams over the 96 arena slots; model Seq about 0.88x, but the seqarenaslots results suggest the time redistributes into ES); exp-3-seqphaseend-v1 (trim the Seq LdsDecode phase-end path: MaskSelect for the tail offset, single-stream flush, scalar guard on the stage remainder).

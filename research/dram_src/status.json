@@ -1,13 +1,14 @@
 {
- "iterations": 142,
- "accepts": 40,
- "last": {
-  "id": "exp-4-exseq-laststore-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": -12.156,
-  "upload_z": -2.3,
-  "time": "2026-12-10T07:31:22"
- },
- "best_commit": "d99d3cd",
- "queue": []
+  "iterations": 143,
+  "accepts": 40,
+  "last": {
+    "id": "exp-4-exseq-warmpar-v1",
+    "verdict": "REJECT",
+    "upload_speedup_pct": 0.898,
+    "upload_z": 0.94,
+    "time": "2026-12-10T07:37:29"
+  },
+  "best_commit": "2fed56c",
+  "queue": [],
+  "phase": "paused"
 }

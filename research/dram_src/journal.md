@@ -2419,3 +2419,39 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 
 ### exseq-ldsstarts-v1: ACCEPT-OVERRIDE. ES 28.3->26.6 (0.942, se 1.9%) UPLOAD, 0.982 VRAM; session 0.977 / 1.005. Gate metric excludes ES. Commit e0c1f46.
 (eval.py: --3way apply now refreshes the index and retries once on racy 'does not match index' - two false rejects of this patch.)
+
+## exp-3-hufw-lds-v1 — HufW: stage each thread's 64-entry FSE table and its stream's 32 refill dwords into a per-thread LDS slice in the prologue; the walk loop then has no VMEM (table lookups and refills are ds_load)  [REJECT]
+
+- time 2026-12-10T03:03:23, explorer `exp-3`, class `dep-chain`, stage `huffman-weights (DecompressHuffmanWeights)`, on best `602fd17`
+- hypothesis: DecompressHuffmanWeights is one thread per FSE weights stream (<128 B), a serial chain. In the base loop every iteration issues 2 table global_loads (+ a source refill global_load ~1 per 2.7 iterations) and waits s_wait_loadcnt on them: one exposed VMEM round trip per iteration (L2/VRAM for the table; on UPLOAD the refill is a PCIe round trip and in-order loadcnt makes the whole iteration wait for it). ~50 iterations per stream x ~0.4-1 us. Fetching everything the walk can touch up front (64 table dwords + the 32 dwords a <128 B stream can refill from) costs ~1 round trip after the segment read; the loop then runs at LDS latency. Different in kind from dualfetch/firstdw/tg1 (which reordered or overlapped the per-iteration VMEM, not removed it). Same pattern as the seq-ldsdecode / seqrarefree wins: take the dependent memory load off the serial chain.
+- verdict: **REJECT** — UPLOAD source passes -4.12% Z -2.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -3.56%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 57.7 | 59.8 | -3.56% | 1.73% | -2.1 |
+| UPLOAD Stage 2 | 55.3 | 57.3 | -3.59% | 1.70% | -2.2 |
+| UPLOAD Source passes | 32.4 | 33.8 | -4.12% | 1.73% | -2.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.0 | 28.7 | -2.68% | 1.69% | -1.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.3 | 26.0 | -2.84% | 1.79% | -1.6 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -2.55% | 2.42% | -1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -1.89% | 2.02% | -1.0 |
+| VRAM Session | 58.4 | 58.6 | -0.30% | 1.81% | -0.2 |
+
+## exp-2-esglcprobe-v1 — PROBE: make the frame-output UAV (FrameOutput bind group: UnCompressedFramesData) globallycoherent, to measure the cost of L2-coherent match-source loads in ExecuteSequences  [REJECT]
+
+- time 2026-12-10T03:04:50, explorer `exp-2`, class `probe (go/no-go measurement for early ExecuteSequences)`, stage `ExecuteSequences (stage 2)`, on best `602fd17`
+- hypothesis: Early ES (last-arriver chain executed inside the Seq/Lit dispatches) must read the output window and literals through device-coherent (GLC) views, because L0 lines straddling block boundaries can be stale across CUs. My refined model (scratch esmodel*.py: rep frames, CU/LDS launch sim calibrated to span 31 ms + ES 28 ms at b128, ES per block serial per frame) gives, if the chain ES runs at ES-post speed: b32 -6.5%, b128 -9.6%, b512 -3.2% of (span+ES). This is LOWER than the -16% I reported before, and it needs BOTH Seq and Lit as last-arriver executors plus RAW-literal support. A Seq-only executor is worse than baseline, because stalled frames keep the ES-post max. The result is extremely sensitive to the chain ES slowdown factor S: at S=1.1 it is b32 -2.1%, b128 -5.6%, b512 +0.2%; at S=1.2 it is +2.3%, -1.5%, +3.6%; at S=1.3 it is +6.7%, +2.7%, +7.0%. Break-even is about S=1.15 for b32, 1.25 for b128 and 1.1 for b512. The full patch is large (about 500+ lines: parse maps, Seq + Lit arrival/executor, chain ES with offset resolution, ES-post skip, SRT/resources/host) and carries a cross-CU race risk, so S should be measured before building it.
+- verdict: **REJECT** — UPLOAD source passes -2.92% Z -1.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -3.48%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 57.7 | 59.8 | -3.48% | 1.45% | -2.5 |
+| UPLOAD Stage 2 | 55.3 | 57.2 | -3.36% | 1.42% | -2.4 |
+| UPLOAD Source passes | 32.4 | 33.4 | -2.92% | 1.56% | -1.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.1 | 28.8 | -2.43% | 1.59% | -1.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.2 | 26.3 | -4.19% | 1.49% | -2.9 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -5.78% | 2.81% | -2.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -5.15% | 2.31% | -2.3 |
+| VRAM Session | 56.3 | 56.5 | -0.39% | 0.48% | -0.8 |
+### hufw-lds-v1 (exp-3): REJECT. UPLOAD source -4.1% Z -2.5 (session 1.037), VRAM neutral (1.003). Per-thread LDS staging (VGPR 29->109, 46-load prologue) costs more than the loop's load waits.
+### esglcprobe-v1 (exp-2): MEASUREMENT PROBE (--no-commit, never to be kept). ES output buffer globallycoherent (match-source loads via L2): ES 1.044 UPLOAD (se 1.5%; same round's untouched Seq span 1.025 -> partly drift), 1.008 VRAM (se 0.5%). L2-coherence cost on ES ~1-4%: early-ES design is viable (<3-10% threshold).

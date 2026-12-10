@@ -1,16 +1,13 @@
 {
- "iterations": 107,
+ "iterations": 109,
  "accepts": 36,
  "last": {
-  "id": "exp-4-exseq-ldsstarts-v1",
+  "id": "exp-2-esglcprobe-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.583,
-  "upload_z": -0.35,
-  "time": "2026-12-10T03:01:14"
+  "upload_speedup_pct": -2.924,
+  "upload_z": -1.93,
+  "time": "2026-12-10T03:04:50"
  },
- "best_commit": "187d850",
- "queue": [
-  "exp-2-esglcprobe-v1",
-  "exp-3-hufw-lds-v1"
- ]
+ "best_commit": "602fd17",
+ "queue": []
 }

@@ -1,13 +1,15 @@
 {
- "iterations": 89,
- "accepts": 33,
+ "iterations": 90,
+ "accepts": 34,
  "last": {
-  "id": "exp-1-seqlooptrim-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": 0.567,
-  "upload_z": 0.26,
-  "time": "2026-12-10T01:01:17"
+  "id": "exp-4-exseq-smalloffs-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 5.386,
+  "upload_z": 3.28,
+  "time": "2026-12-10T01:16:36"
  },
- "best_commit": "4a3b1f3",
- "queue": []
+ "best_commit": "44e8c9a",
+ "queue": [
+  "exp-2-litwarmbackoff-v1"
+ ]
 }

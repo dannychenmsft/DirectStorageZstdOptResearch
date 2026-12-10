@@ -2073,3 +2073,25 @@ NOISE NOTE: between-session se has risen to 3-7% (was 0.3-1%) at CPU load 7-14%;
 eval rep b128: ExecuteSequences 31.9->30.0 (0.941, se 2.1%) UPLOAD / 29.0->27.5 (0.951) VRAM; session 0.962 / 0.983; gate source passes +2.42% Z 0.7.
 Confirm ab.py 8x3 (load 7%): ExecuteSequences 0.971 / 0.908; session 0.992 / 0.944.
 ExecuteSequences faster in 4/4 arms (mean -5.8%), session faster in 4/4 (mean -3.0%); same criterion as seq-ldsdecode. Kept.
+
+## exp-4-exseq-smalloffs-v1 — ExecuteSequences fallback, offs < wave width: load the match pattern with the literals (one round trip) and replicate it via bpermute with a stepped index  [ACCEPT]
+
+- time 2026-12-10T01:16:36, explorer `exp-4`, class `memory`, stage `execute-sequences`, on best `b3ae6c2`
+- hypothesis: After roundcopy-v1, fallback sequences with offs < laneCount still use MemCpy_DstSrc (load->wait->store per 64 B of literals) and then MatchCopy, whose pattern load must follow the literal store (pattern usually overlaps this sequence's literals): >= 2 exposed round trips per sequence, plus a per-window vector modulo + bpermute. stats3 (rep b128, 3118 frames, critical frame per batch = max(groups + fallback round trips + tail)): these sequences dominate the two largest batches: b20 critical frame 2601 has 3394 small-offset fallbacks (3347 literal round trips, 3160 overlap windows), b0 frame 83 has 2106 (1722 literal round trips). Fusing them to one round trip: per-batch critical units 142.3K -> 132.7K (-6.8%); b20 11634 -> 8287 (-29%), b0 10965 -> 9243 (-16%). Literal-only tail checked and negligible (<= 3 units per critical frame).
+- verdict: **ACCEPT** — UPLOAD source passes +5.39% Z 3.3 (session +2.40%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 72.0 | 70.0 | +2.40% | 1.67% | 1.4 |
+| UPLOAD Stage 2 | 69.3 | 67.5 | +2.21% | 1.64% | 1.3 |
+| UPLOAD Source passes | 43.2 | 40.8 | +5.39% | 1.56% | 3.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 37.0 | 34.0 | +8.44% | 1.89% | 4.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.8 | 29.2 | -1.78% | 1.89% | -1.0 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +6.60% | 2.67% | 2.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +5.67% | 2.36% | 2.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.1 | 2.3 | -90.33% | 338.40% | -2.8 |
+| VRAM Session | 66.4 | 71.4 | -7.26% | 5.77% | -1.4 |
+
+### exseq-smalloffs-v1: eval ACCEPT -> VETOED by Evaluator
+Gate accepted on UPLOAD source passes +5.39% Z 3.3, but the patch only touches ExecuteSequences, which is excluded from that metric; ExecuteSequences itself: UPLOAD 1.035 / 1.001 (two rounds), VRAM 1.113 (se 6.8%). Source-pass gain is noise in untouched passes. Vetoed; commit 44e8c9a reverted, best.exe restored to roundcopy build.
+GATE NOTE: for a patch whose diff only touches ExecuteSequences, the source-pass metric is not evidence; require ExecuteSequences or session.

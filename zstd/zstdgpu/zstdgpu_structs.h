@@ -1530,7 +1530,7 @@ static inline uint32_t zstdgpu_Backward_BitBuffer_V0_Get_Huffman(ZSTDGPU_PARAM_I
 // `window` (at most 4 * 11 bits are consumed, so every peek of the group has its maxBitsPerCode bits in `window`).
 // Each decode is then a peek of the top bits of `window` and a 64-bit shift, with no per-decode refill test.
 // zstdgpu_HuffmanStream_Advance moves on to the next U64 once data0 is consumed; the U64 after data1 is loaded ahead
-// into data2 by zstdgpu_HuffmanStream_Prefetch at the start of the group, and only waited for in Advance.
+// into data2 by zstdgpu_HuffmanStream_Prefetch at the start of every group, and only waited for in Advance.
 //
 // Past the start of the stream, the U64 containing it is loaded again: those bits are only ever peeked below the last
 // code (whose bits are all in the stream), and the table maps every value of the bits below a code to that code.
@@ -1587,14 +1587,13 @@ static inline void zstdgpu_HuffmanStream_InitWithSegment(ZSTDGPU_PARAM_INOUT(zst
     ZSTDGPU_ASSERT(1 <= maxBitsPerCode && maxBitsPerCode <= 11);
 }
 
-// Called before zstdgpu_HuffmanStream_BeginWindow of a group of `decodeCount` decodes, so the load overlaps them:
-// loads data2 only if the group may consume the rest of data0 (and so make zstdgpu_HuffmanStream_Advance read data2).
-static inline void zstdgpu_HuffmanStream_Prefetch(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream, uint32_t decodeCount)
+// Called before zstdgpu_HuffmanStream_BeginWindow of a group of decodes, so the load overlaps them. data2 is loaded
+// for every group, without testing whether the group can consume the rest of data0: the test was a branch (exec
+// save/restore and VALU->SALU->VALU dependencies) at the head of every group, and the extra loads hit the cache line
+// of the previous group's load. zstdgpu_HuffmanStream_Advance only reads data2 when data0 is consumed.
+static inline void zstdgpu_HuffmanStream_Prefetch(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)
 {
-    ZSTDGPU_BRANCH if (stream.bitPos + decodeCount * stream.maxBitsPerCode >= 64u)
-    {
-        stream.data2 = zstdgpu_ByteOffsetLoadU64(stream.buffer, zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u);
-    }
+    stream.data2 = zstdgpu_ByteOffsetLoadU64(stream.buffer, zstdgpu_MaxU32(stream.lastByteOffset, stream.finalByteOffset + 8u) - 8u);
 }
 
 static inline void zstdgpu_HuffmanStream_BeginWindow(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream)

@@ -3974,7 +3974,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         uint32_t byteCursor = compressedLiteral.dst.offs;
         ZSTDGPU_LOOP while (byteCursor < dwordAlignedBeg)
         {
-            zstdgpu_HuffmanStream_Prefetch(stream, 1u);
+            zstdgpu_HuffmanStream_Prefetch(stream);
             zstdgpu_HuffmanStream_BeginWindow(stream);
             state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);
@@ -3990,7 +3990,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         {
             uint32_t dword = 0;
 
-            zstdgpu_HuffmanStream_Prefetch(stream, 4u);
+            zstdgpu_HuffmanStream_Prefetch(stream);
             zstdgpu_HuffmanStream_BeginWindow(stream);
 
             state = zstdgpu_HuffmanStream_Peek(stream);
@@ -4026,7 +4026,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         byteCursor = dwordAlignedEnd;
         ZSTDGPU_LOOP while (byteCursor < byteAlignedEnd)
         {
-            zstdgpu_HuffmanStream_Prefetch(stream, 1u);
+            zstdgpu_HuffmanStream_Prefetch(stream);
             zstdgpu_HuffmanStream_BeginWindow(stream);
             state = zstdgpu_HuffmanStream_Peek(stream);
             zstdgpu_SampleHuffmanSymbolAndBitcnt(symbol, bitcnt, state, GS_HuffmanTable);

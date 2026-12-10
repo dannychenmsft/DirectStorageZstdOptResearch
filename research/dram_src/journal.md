@@ -1624,3 +1624,21 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +1.35% | 1.03% | 1.3 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.0 | 0.3 | +190.14% | 1.16% | 56.4 |
 | VRAM Session | 167.9 | 138.9 | +20.83% | 0.47% | 36.6 |
+
+## exp-4-exseq-pipe-v1 — ExecuteSequences: software-pipeline the greedy groups (issue group g loads, compute group g+1 metadata, then store g); fitting singletons join the pipeline  [ACCEPT]
+
+- time 2026-12-09T23:17:05, explorer `exp-4`, class `latency`, stage `execute-sequences`, on best `1c1d890`
+- hypothesis: After exseq-group-v1, the slowest frames cost ~266 ns per group item (44.9 ms / 168.5K per-batch-max items), versus ~164 ns per pair before. The group metadata chain is pure ALU/LDS and comparable to the load round trip: scalar fit test + ballot/ctz, readlane, 1-2 DPP OR reductions with s_nop 6 hazards, 3 ds_bpermute. Group g+1 metadata depends only on registers, not memory, so it can run while group g loads are in flight. Only group g+1 LOADS must follow group g STORE (its match sources may lie in g).
+- verdict: **ACCEPT** — pass-level: Stage 2 :: ExecuteSequences (us) +28.47% Z 42.7; source passes +0.46% Z 1.0, session +7.66%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 143.4 | 133.1 | +7.66% | 0.42% | 16.9 |
+| UPLOAD Stage 2 | 140.4 | 130.3 | +7.74% | 0.40% | 17.8 |
+| UPLOAD Source passes | 99.4 | 98.9 | +0.46% | 0.46% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 80.6 | 80.5 | +0.16% | 0.51% | 0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 44.0 | 34.2 | +28.47% | 0.52% | 42.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.4 | 13.2 | +0.88% | 0.30% | 2.9 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +3.58% | 1.59% | 2.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.3 | +2.68% | 1.36% | 1.9 |
+| VRAM Session | 142.0 | 133.5 | +6.36% | 1.81% | 3.3 |

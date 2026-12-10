@@ -65,3 +65,4 @@ exp-4-exseq-group-v1,alu,execute-sequences,REJECT,-1.436
 exp-4-exseq-group-v1,alu,execute-sequences,ACCEPT,-0.485
 exp-1-seqheadlight-v1,occupancy,"decompress-sequences (FSE arena LdsOutCache kernel, MS_8_LdsOutCache_64 and all LdsOutCache variants)",REJECT,-7.628
 exp-3-seqwindow-v2,instr-reduction,decompress-sequences,ACCEPT,26.463
+exp-4-exseq-pipe-v1,latency,execute-sequences,ACCEPT,0.458

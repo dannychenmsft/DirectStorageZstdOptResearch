@@ -1,13 +1,13 @@
 {
- "iterations": 133,
+ "iterations": 134,
  "accepts": 39,
  "last": {
-  "id": "exp-1-seqrepscan-v1",
+  "id": "exp-3-lit-penta-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.077,
-  "upload_z": -0.05,
-  "time": "2026-12-10T06:15:34"
+  "upload_speedup_pct": 0.207,
+  "upload_z": 0.08,
+  "time": "2026-12-10T06:24:45"
  },
- "best_commit": "bc33acc",
+ "best_commit": "426d6bf",
  "queue": []
 }

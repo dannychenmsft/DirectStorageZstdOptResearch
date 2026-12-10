@@ -2886,3 +2886,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +5.80% | 3.09% | 1.8 |
 | VRAM Session | 48.2 | 51.4 | -6.11% | 1.90% | -3.4 |
 - seqrepscan-v1 note: repeat-offset resolution moved from the lane-0 loop into a 64-lane flush scan (loop 90 -> 73 instructions, VGPRs 59 -> 55, flush +~450 instructions per phase). Seq span 1.016 / 1.085 (eval at 37% box load), then 1.039 / 1.047 (6-session at 8% load); session 1.030 / 1.035 -> REJECT. A ~450-instruction flush per phase outweighs the 17-instruction lane-0 cut: flush work is not free when the flush sits on the phase boundary. Contrast seqdeferlen, whose flush addition was small.
+
+## exp-3-lit-penta-v1 — Literals interior loop: 5 decodes per 64-bit window group (5 dwords per iteration in 4 groups)  [REJECT]
+
+- time 2026-12-10T06:24:45, explorer `exp-3`, class `instr-reduction`, stage `decompress-literals`, on best `426d6bf`
+- hypothesis: Each group boundary (AdvanceEntries v_and/v_cmp/s_wait_alu/5 v_cndmask, Prefetch max/add/load, BeginWindow funnel shift, s_wait_loadcnt) costs ~20 instr and ~8 serial ops on the per-lane chain. A 64-bit window holds 5 codes of <=11 bits (55 bits), so 20 decodes need 4 boundaries instead of 5. Literals instruction count matters while Literals overlaps Sequences (lit-entrysum/unroll4 lesson).
+- verdict: **REJECT** — UPLOAD source passes +0.21% Z 0.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.14%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 51.9 | 51.8 | -0.14% | 2.67% | -0.1 |
+| UPLOAD Stage 2 | 49.2 | 49.2 | -0.30% | 2.66% | -0.1 |
+| UPLOAD Source passes | 31.8 | 31.6 | +0.21% | 2.76% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.9 | 26.9 | -0.25% | 2.70% | -0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 20.1 | 20.2 | -0.70% | 2.56% | -0.3 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | +1.46% | 3.40% | 0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +0.93% | 2.91% | 0.3 |
+| VRAM Session | 51.0 | 48.7 | +4.66% | 0.93% | 4.8 |
+- lit-penta-v1 note: Literals decodes 5 codes per 64-bit window (5 dwords per 4 windows); 12.06 -> 11.25 instructions per symbol, VGPRs 40 -> 42. Span UPLOAD 0.972 / 1.033 (eval+extension) / 1.034 (6-session), VRAM 0.955 (drift) / 1.006; session UPLOAD mean ~1.014 -> REJECT (not shown not-slower on the target arm). Literals instruction cuts now give diminishing returns: below about 12 instructions per symbol, Literals is no longer the overlap tax.

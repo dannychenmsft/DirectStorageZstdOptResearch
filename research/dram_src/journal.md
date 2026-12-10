@@ -917,3 +917,30 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\Shaders\ZstdGpuParseFramesWarmSource.hlsl(
 P:\Code\GH_DirectStorage\zstd\zstdgpu\Shaders\ZstdGpuParseFramesWarmSource.hlsl(27,6): error GF6219CCF: compute entry point must have a valid numthreads attribute [P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj]
 P:\Code\GH_DirectStorage\zstd\zstdgpu\Shaders\ZstdGpuParseFramesWarmSource.hlsl(33,5): error G30564CF7: use of undeclared identifier 'zstdgpu_ShaderEntry_WarmSource' [P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj]
 P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The command ""C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\Tracker.exe" /d "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\FileTracker64.dll" /i x64\Release\zstdgpu.tlog\ /r "P:\Code\GH_DirectStorage\zstd\zstdgpu\Shaders\ZstdGpuParseFramesWarmSource.hlsl" /c dxc.exe P:\Code\GH_DirectStorage\zstd\zstdgpu\Shaders\ZstdGpuParseFramesWarmSource.hlsl /nologo /WX /Ges /Zi /O3 /I "srt_headers" /Tcs_6_0  /Emain /FhP:\Code\GH_DirectStorage\zstd\x64\Release\\Shaders\ZstdGpuParseFramesWarmSource.h /FdP:\Code\GH_DirectStorage\zstd\x64\Release\\Shaders\ZstdGpuParseFramesWarmSource.pdb /Vn g_ZstdGpuParseFramesWarmSource" exited with code -2147467259.
+
+## exp-4-seqarena-nextdw-v1 — DecompressSequences arena kernel: load the sequence's first refill dword at the top of the decode loop, next to the 3 FSE table loads, so the first refill per sequence waits on nothing new  [ACCEPT]
+
+- time 2026-12-09T20:25:30, explorer `exp-4`, class `dep-chain`, stage `sequences-arena`, on best `e3eaf56`
+- hypothesis: Each arena decode-loop iteration is a serial chain: 3 FSE table buffer_loads -> wait -> 2 static baseline-table global_loads -> wait -> 1-3 bitstream refills, each a global_load + s_wait_loadcnt 0 round trip (refill 2 = ML+LL and refill 3 = state update are fully exposed because they depend on the table/baseline results). Since lastByteOffset is known at the loop top, the dword the first refill of the sequence needs (NextRefillByteOffset = lastByteOffset-4) can be issued together with the FSE table loads; its latency is then hidden under the table-load wait that already exists, removing ~one L0/L2 round trip per sequence that refills (avg ~1 refill/sequence). Applies to both UPLOAD and VRAM (refills are L2 hits after exp-1's warm).
+- verdict: **ACCEPT** — UPLOAD source passes +3.70% Z 5.1 (session +2.39%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 670.9 | 655.1 | +2.39% | 0.84% | 2.8 |
+| UPLOAD Stage 2 | 636.4 | 620.7 | +2.49% | 0.85% | 2.8 |
+| UPLOAD Source passes | 341.9 | 329.7 | +3.70% | 0.70% | 5.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 329.0 | 325.4 | +1.06% | 1.00% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 221.0 | 207.7 | +6.39% | 0.85% | 7.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 54.9 | 54.9 | -0.13% | 0.81% | -0.2 |
+| UPLOAD Stage 1 | 19.2 | 19.1 | +0.56% | 0.64% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.1 | 11.9 | +1.07% | 0.60% | 1.8 |
+| UPLOAD Stage 0 | 10.6 | 10.6 | -0.06% | 0.48% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.2 | 9.2 | +0.66% | 0.68% | 1.0 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +0.24% | 0.53% | 0.5 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.04% | 0.57% | -0.1 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.6 | +0.62% | 1.48% | 0.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.12% | 0.48% | 0.2 |
+| VRAM Session | 691.8 | 681.1 | +1.35% | 2.74% | 0.5 |
+
+> Evaluator note: the two earlier nextdw 'build failed' / 'missing patch' ledger rows were tool artefacts (stray staged WarmSource.hlsl from a --3way apply that revert() did not unstage; fixed in e3eaf56). The re-run on clean HEAD ACCEPTED (a994151): UPLOAD Decompress Sequences 221.0->207.7 ms (-6.0%), VRAM 227.6->218.1 ms. Lesson: cutting a serial dependent-fetch round trip in the arena inner loop wins even at full occupancy, unlike per-lane fetch-ahead.
+

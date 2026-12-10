@@ -1,13 +1,13 @@
 {
- "iterations": 34,
- "accepts": 8,
+ "iterations": 35,
+ "accepts": 9,
  "last": {
   "id": "exp-4-seqarena-nextdw-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": null,
-  "upload_z": null,
-  "time": "2026-12-09T20:24:49"
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 3.696,
+  "upload_z": 5.13,
+  "time": "2026-12-09T20:25:30"
  },
- "best_commit": "5645b01",
+ "best_commit": "a994151",
  "queue": []
 }

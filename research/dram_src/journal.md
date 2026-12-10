@@ -1069,3 +1069,28 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 | UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.6 | +1.09% | 1.25% | 0.9 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.68% | 0.45% | 1.5 |
 | VRAM Session | 635.4 | 636.5 | -0.17% | 0.64% | -0.3 |
+
+## exp-3-cbwarm-v1 — Collect Blocks: targeted end-of-pass warm of the lines Parse Compressed Blocks reads first (block start + sequences section) for the first 4 compressed blocks of each frame  [REJECT]
+
+- time 2026-12-09T21:02:37, explorer `exp-3`, class `warm`, stage `stage1-collect/pcb`, on best `792b3c7`
+- hypothesis: PCB starts each block with two source round trips: warm 1 (block-start 64 B lines: literals header, Huffman tree, jump table) and warm 2 (sequences-section lines, issued after the literals header is decoded). v2b showed that warming everything removes about 1.5 ms of UPLOAD PCB, but a bulk stream costs about 11 us per batch of link time. This warms only the lines PCB actually touches (about 8 loads per block, about 1 KB), so the link cost is negligible. Collect Blocks pays one round trip at its end, and PCB saves up to two round trips per lane.
+- verdict: **REJECT** — UPLOAD source passes -3.46% Z -1.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -3.29%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 644.9 | 666.1 | -3.29% | 2.81% | -1.2 |
+| UPLOAD Stage 2 | 612.0 | 631.6 | -3.22% | 2.87% | -1.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 324.9 | 335.0 | -3.13% | 2.81% | -1.2 |
+| UPLOAD Source passes | 320.0 | 331.1 | -3.46% | 2.83% | -1.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 203.1 | 210.2 | -3.53% | 3.07% | -1.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 54.5 | 56.5 | -3.53% | 3.23% | -1.1 |
+| UPLOAD Stage 1 | 18.9 | 20.3 | -6.87% | 1.95% | -3.8 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 11.9 | 12.2 | -2.84% | 2.48% | -1.2 |
+| UPLOAD Stage 0 | 9.5 | 9.7 | -1.57% | 1.59% | -1.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.0 | 9.2 | -1.81% | 2.19% | -0.8 |
+| UPLOAD Stage 0 :: Parse Frames | 5.2 | 5.2 | -0.90% | 0.66% | -1.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -1.67% | 1.52% | -1.1 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.7 | -1.76% | 1.57% | -1.1 |
+| UPLOAD Stage 1 :: Parse Frames | 1.6 | 2.7 | -40.42% | 3.13% | -21.7 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.07% | 0.42% | -0.2 |
+| VRAM Session | 643.3 | 632.7 | +1.58% | 1.80% | 0.9 |

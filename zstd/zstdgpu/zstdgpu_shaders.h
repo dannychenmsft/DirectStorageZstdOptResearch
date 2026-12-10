@@ -4015,7 +4015,9 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
         // The remainder (at most 3 dwords) skips publication; the stream publishes "done" right after the tail.
         uint32_t dwordIdx = dwordAlignedBeg >> 2;
         const uint32_t dwordIdxEnd = dwordAlignedEnd >> 2;
-        ZSTDGPU_LOOP for (; dwordIdx + 3u < dwordIdxEnd; dwordIdx += 4u)
+        // dwordIdx + 3 < dwordIdxEnd, with the 3 subtracted once rather than added every iteration.
+        const uint32_t dwordIdxQuadEnd = zstdgpu_MaxU32(dwordIdxEnd, 3u) - 3u;
+        ZSTDGPU_LOOP for (; dwordIdx < dwordIdxQuadEnd; dwordIdx += 4u)
         {
             DecompressedLiteralsAsDwords[dwordIdx] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
             DecompressedLiteralsAsDwords[dwordIdx + 1u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);

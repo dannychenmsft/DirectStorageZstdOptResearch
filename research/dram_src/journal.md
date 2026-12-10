@@ -1114,3 +1114,35 @@ sessions, UPLOAD/VRAM):
 Timed A/B now uses rep_list at --frame-batch-count 128 (assumed 32 MB staging-buffer-sized batch); the gate adds
 rep-upload-b128. Fewer blocks per batch => less parallelism => source latency is exposed again in Literals
 (+5.3 ms) and Sequences (+12.8 ms); Stage 0 is now < 1 ms.
+
+## exp-4-pcb-onejump-v1 — Parse Compressed Blocks: skip the four Huffman literal streams with one Skip (drop 3 serial cold-line fetches per 4-stream block)  [REJECT]
+
+- time 2026-12-09T21:08:26, explorer `exp-4`, class `dep-chain`, stage `parse-compressed-blocks`, on best `bef5c04`
+- hypothesis: In the 4-stream compressed-literals path the code did Skip(s0); Skip(s1); Skip(s2); Skip(s3) to get each stream start. Each Skip that lands mid-dword (3/4 chance) issues global_load of the dword at the new stream start and waits on it immediately (ISA: 4 load -> s_wait_loadcnt 0 pairs in series). The starts of streams 1-3 are in the middle of the literals section, in lines nobody warmed, so each is a full dependent source round trip (PCIe on UPLOAD, DRAM on VRAM), about 2-3 serial cold round trips per wave. The loaded bits are never used: the next Skip discards them. Only the final position (the sequences section, already covered by the seq-section warm) is read again.
+- verdict: **REJECT** — UPLOAD source passes -1.72% Z -0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.93%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 237.5 | 242.2 | -1.93% | 1.57% | -1.3 |
+| UPLOAD Stage 2 | 234.3 | 238.9 | -1.92% | 1.56% | -1.3 |
+| UPLOAD Source passes | 179.0 | 182.2 | -1.72% | 1.98% | -0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 147.8 | 150.0 | -1.45% | 2.01% | -0.7 |
+| UPLOAD Stage 2 :: ExecuteSequences | 58.5 | 60.0 | -2.60% | 0.89% | -3.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 24.3 | 25.0 | -3.06% | 2.44% | -1.3 |
+| UPLOAD Stage 1 | 2.2 | 2.2 | +0.26% | 2.83% | 0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.5 | 1.4 | +1.13% | 3.57% | 0.3 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.4 | 1.5 | -2.53% | 4.43% | -0.6 |
+| VRAM Session | 213.6 | 212.9 | +0.31% | 0.88% | 0.4 |
+
+**Correction (same day):** the gap table above was measured WITHOUT `--no-stable-pwr` (stable-power clocks), unlike every
+A/B. Re-measured at full clocks (6 alternating sessions, 4 runs, UPLOAD/VRAM ms per session):
+
+| config | session | Stage0 | PCB | Sequences | Literals | HufW |
+|---|---|---|---|---|---|---|
+| rep b32 | 549.8/533.1 = 1.031 | 1.17 | 1.11 | 336.7/327.8 = 1.027 | 51.1/46.0 = 1.111 | 1.07 |
+| rep b128 | 211.6/197.5 = 1.072 | 1.09 (0.56 ms) | 1.15 (1.35 ms) | 128.0/122.2 = 1.048 | 22.4/15.9 = **1.41** | 1.14 |
+| rep b512 | 87.6/77.6 = 1.130 | 1.25 | 1.13 | 52.2/47.3 = 1.106 | 10.9/7.2 = **1.51** | 1.12 |
+
+The penalty GROWS with batch size (more concurrent waves => source fetch becomes throughput/latency-limited across the
+link), and Decompress Literals is the dominant target (~half the session gap at b128). eval.py now uses --runs 4,
+--sessions 8 (the rep b128 A/B is ~12 s per source at runs 2).

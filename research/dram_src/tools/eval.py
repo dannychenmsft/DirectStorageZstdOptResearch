@@ -84,7 +84,7 @@ def run_ab(cand_exe, src, sessions, tag):
     out_json = os.path.join(WORK, 'ab', f'{tag}.json')
     os.makedirs(os.path.dirname(out_json), exist_ok=True)
     p = sh([sys.executable, os.path.join(HERE, 'ab.py'), '--arm', f'best={BEST_EXE}', '--arm', f'cand={cand_exe}',
-            '--src', src, '--runs', '2', '--sessions', str(sessions), '--json', out_json, '--max-load', '40'])
+            '--src', src, '--runs', '4', '--sessions', str(sessions), '--json', out_json, '--max-load', '40'])
     print(p.stdout, flush=True)
     if p.returncode != 0:
         print(p.stderr[-3000:], flush=True)
@@ -129,7 +129,7 @@ def append_csv(path, row, header):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--id', required=True)
-    ap.add_argument('--sessions', type=int, default=6)
+    ap.add_argument('--sessions', type=int, default=8)
     ap.add_argument('--no-commit', action='store_true')
     args = ap.parse_args()
     patch = os.path.join(QUEUE, f'{args.id}.patch')

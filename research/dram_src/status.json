@@ -1,15 +1,13 @@
 {
- "iterations": 41,
+ "iterations": 42,
  "accepts": 10,
  "last": {
-  "id": "exp-3-cbwarm-v1",
+  "id": "exp-4-pcb-onejump-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -3.459,
-  "upload_z": -1.27,
-  "time": "2026-12-09T21:02:37"
+  "upload_speedup_pct": -1.717,
+  "upload_z": -0.88,
+  "time": "2026-12-09T21:08:26"
  },
- "best_commit": "792b3c7",
- "queue": [
-  "exp-1-cbspechdr-v1"
- ]
+ "best_commit": "bef5c04",
+ "queue": []
 }

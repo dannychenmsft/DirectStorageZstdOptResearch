@@ -1660,3 +1660,10 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 | 2.0 | 1.9 | +3.54% | 2.61% | 1.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +2.59% | 2.38% | 1.1 |
 | VRAM Session | 132.0 | 120.9 | +9.17% | 0.52% | 16.2 |
+
+### arena16-v1 cross-config check (prev = exseq-pipe-v1 build)
+ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
+- rep b32: UPLOAD 378.5->349.9 ms (0.925), VRAM 389.8->341.7 (0.879); Sequences -14.5%/-17.9%.
+- rep b512 (6 sess): UPLOAD 53.7->48.0 (0.894), VRAM 49.6->48.4 (0.972, se 0.05); Sequences -15.7%/-7%.
+- lat_list b12 (6 sess): UPLOAD 521.6->506.5 (0.971), VRAM 507.1->496.1 (0.978); Sequences -9.6%/-8.7%; ExecuteSequences unchanged.
+- A first 4-session run showed lat_list ExecuteSequences +4-10% and b512 UPLOAD +2% with se 0.025-0.06 (noisy, ES not touched by the change); the 6-session rerun at 8-9% load did not reproduce it. Win in all configs.

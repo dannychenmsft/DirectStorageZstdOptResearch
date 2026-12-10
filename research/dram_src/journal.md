@@ -2507,3 +2507,20 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 | 1.7 | 1.7 | +4.05% | 3.46% | 1.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +3.14% | 2.89% | 1.1 |
 | VRAM Session | 58.2 | 55.5 | +4.83% | 1.04% | 4.4 |
+
+## exp-3-resumefold-v1 — Stage 2: fold the frame-resume bookkeeping (resume-state memset/seed, Write Frame Resume State, record copy-out) into existing barrier batches  [REJECT]
+
+- time 2026-12-10T03:48:04, explorer `exp-3`, class `stage2-barrier-fold`, stage `host`, on best `47d4ce0`
+- hypothesis: Each request pays 4 standalone barriers (the AMD driver drains all prior dispatches at each) plus a serial 1-thread WFR dispatch (~8 us scope) and a record copy on Stage 2 critical path: memset FrameResumeState -> own UAV barrier; and after FSO: WFR UAV barrier -> WFR -> transition -> copy -> transition. None of it is consumed until much later (resume state first read by PSO; record only by the next request), so all of it can ride in barriers that already exist.
+- verdict: **REJECT** — UPLOAD source passes -0.85% Z -0.3 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.47%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 59.3 | 59.5 | -0.47% | 2.81% | -0.2 |
+| UPLOAD Stage 2 | 56.8 | 56.9 | -0.46% | 2.75% | -0.2 |
+| UPLOAD Source passes | 32.8 | 33.0 | -0.85% | 2.71% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.2 | 28.4 | -0.67% | 2.63% | -0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.5 | 26.4 | -0.06% | 3.26% | -0.0 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -1.27% | 5.00% | -0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.85% | 4.18% | -0.2 |
+| VRAM Session | 57.7 | 55.1 | +4.66% | 1.78% | 2.5 |

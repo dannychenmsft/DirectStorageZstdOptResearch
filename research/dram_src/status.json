@@ -1,13 +1,15 @@
 {
- "iterations": 112,
+ "iterations": 113,
  "accepts": 37,
  "last": {
-  "id": "exp-1-seqpackedsum-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 3.981,
-  "upload_z": 3.67,
-  "time": "2026-12-10T03:33:30"
+  "id": "exp-3-resumefold-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -0.853,
+  "upload_z": -0.32,
+  "time": "2026-12-10T03:48:04"
  },
- "best_commit": "e7e957c",
- "queue": []
+ "best_commit": "47d4ce0",
+ "queue": [
+  "exp-4-exseq-startbitmap-v1"
+ ]
 }

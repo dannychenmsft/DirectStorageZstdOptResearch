@@ -1293,3 +1293,22 @@ exp-4 VRAM staging-copy for literals: dropped as redundant with rolling warm (no
 
 Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neutral (Sequences scope +0.4%, overlap). Kept because it is also an instruction/VGPR reduction (39->38 VGPR, ISA 7412->7228 B). Round size likely converged; next Literals gains must come from elsewhere.
 
+
+## exp-1-pcbjumpwarm-v1 — Parse Compressed Blocks: in 4-stream literal blocks, warm the sequences section and the stream 1-3 start lines in ONE batch right after the jump table, instead of the sequences warm plus three serial cold Skip round trips  [REJECT]
+
+- time 2026-12-09T22:07:22, explorer `exp-1`, class `dep-chain`, stage `parse-compressed-blocks`, on best `79cc0de`
+- hypothesis: ISA (79cc0de): per PCB wave the source chain is RT1 (block-start lines) -> sequences-section warm, issued and waited immediately (s_wait_loadcnt 0 right after the 3 loads) -> then in the 4-stream path four Forward_BitBuffer_Skip calls. Each Skip that lands mid-dword (any lane of 32, so effectively every wave) loads the dword at the next stream start and waits: three serial cold PCIe round trips into mid-literal-section lines nobody warmed. That is about 5 cold RTs per wave, which matches the UPLOAD-VRAM PCB gap of about 5.6 us per batch at b32, 7 at b128 and 8 at b512 (~1.3 us extra per RT). All four addresses (stream 1/2/3 starts = s0+size0..., sequences start = s0+sum) are known from the jump table, which sits in the block-start lines RT1 already warmed (header <=5 + tree <=128 + 6 B < 256 B). One batch turns 4 cold RTs into 1. exp-4's onejump (removing the Skip loads) was measured only at b128, where PCB is 1.4 ms with se 3.6%; the predicted ~5-7% was below its noise. At b32, PCB is 4.39 ms.
+- verdict: **REJECT** — UPLOAD source passes +0.68% Z 2.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.39%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 201.6 | 200.8 | +0.39% | 0.27% | 1.4 |
+| UPLOAD Stage 2 | 198.6 | 197.7 | +0.44% | 0.27% | 1.6 |
+| UPLOAD Source passes | 146.9 | 145.9 | +0.68% | 0.33% | 2.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 124.0 | 123.1 | +0.75% | 0.35% | 2.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.7 | 54.9 | -0.40% | 0.24% | -1.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.1 | 16.1 | +0.35% | 0.24% | 1.4 |
+| UPLOAD Stage 1 | 2.0 | 2.1 | -4.85% | 0.25% | -20.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.5 | -6.84% | 0.35% | -21.0 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -0.68% | 2.42% | -0.3 |
+| VRAM Session | 199.5 | 199.4 | +0.02% | 0.62% | 0.0 |

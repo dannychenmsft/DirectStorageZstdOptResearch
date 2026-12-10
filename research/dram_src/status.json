@@ -1,13 +1,16 @@
 {
- "iterations": 49,
+ "iterations": 50,
  "accepts": 16,
  "last": {
-  "id": "exp-1-litwarmwave-v4",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 0.176,
-  "upload_z": 0.39,
-  "time": "2026-12-09T21:58:57"
+  "id": "exp-1-pcbjumpwarm-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 0.683,
+  "upload_z": 2.06,
+  "time": "2026-12-09T22:07:22"
  },
- "best_commit": "2f390a3",
- "queue": []
+ "best_commit": "79cc0de",
+ "queue": [
+  "exp-3-litprefetch-v1",
+  "exp-4-seq-pacedwarm-v1"
+ ]
 }

@@ -128,3 +128,4 @@ exp-4-exseq-litfirst-v1,ES,ExecuteSequences,ACCEPT,2.455
 exp-4-exseq-srclink-v1,compute,ExecuteSequences,ACCEPT,0.551
 exp-3-lit-revwindow-v1,instr-reduction/chain-cut,Stage 2 Decompress Literals (decode chain),REJECT,-0.124
 exp-1-seqdeferlen-v1,instr-reduction,decompress-sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop + flush),REJECT,1.127
+exp-2-earlyes-v1,"scheduling/concurrency (early ExecuteSequences, bounded-wait overlap)",Stage 2: Decompress Sequences / Decompress Literals / ExecuteSequences,REJECT,-38.905

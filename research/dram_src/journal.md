@@ -2814,3 +2814,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +2.94% | 1.81% | 1.6 |
 | VRAM Session | 50.8 | 52.4 | -3.39% | 3.12% | -1.1 |
 - **seqdeferlen-v1 ACCEPT-OVERRIDE (code 497e08d).** The lane-0 loop stores raw extra bits plus a 2-op info word; the 64-lane flush decodes literal/match lengths and WaveActiveSum gives the total match length. Also drops the redundant bitpos max clamp. Loop 99 -> 90 instructions, VGPRs 56 -> 59 (not loop-carried). Seq span 0.993 / 0.920 UPLOAD, 1.023 (ES drift +5%) / 0.973 VRAM; session 0.996 / 0.934, 1.035 / 0.987. Kept as a not-slower instruction cut, faster on aggregate. New best.
+
+## exp-2-earlyes-v1 — Early ExecuteSequences: a new [Execute Sequences Early] dispatch, issued right after Lit with no barrier, executes each frame once its literal and sequence streams are published (bounded poll); ES-post claims and skips the frames it completed  [REJECT]
+
+- time 2026-12-10T05:53:16, explorer `exp-2`, class `scheduling/concurrency (early ExecuteSequences, bounded-wait overlap)`, stage `Stage 2: Decompress Sequences / Decompress Literals / ExecuteSequences`, on best `edd0976`
+- hypothesis: After seqfirst, the session's critical path is Seq/Lit span (slowest frames' serial chains) followed by ES for all frames. Most frames' streams are finished long before the span ends, so their ES can run under the span's tail. My launch/latency model (calibrated at b128 on span + ES) gives b32 -6.5%, b128 -9.6%, b512 -3.2% of (span+ES) if early ES runs at ES-post speed. Break-even ES slowdown is about 1.25 at b128. The GLC probe (exp-2-esglcprobe-v1) measured the coherent-load cost at about 1-4%.
+- verdict: **REJECT** — pass-level win (Stage 2 :: ExecuteSequences (us) +38037.66% Z 5521.1) but: UPLOAD Stage 2 :: Decompress Sequences (us) -43.25% Z -7.9; VRAM Stage 2 :: Decompress Sequences (us) -43.38% Z -7.7; source passes -38.91% not positive
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 53.6 | 53.1 | -0.18% | 5.65% | -0.0 |
+| UPLOAD Stage 2 | 50.8 | 50.5 | -0.57% | 5.63% | -0.1 |
+| UPLOAD Source passes | 32.8 | 53.1 | -38.91% | 9.11% | -7.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.7 | 48.3 | -43.25% | 9.65% | -7.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 20.9 | 0.1 | +38037.66% | 0.02% | 5521.1 |
+| UPLOAD Stage 1 | 1.9 | 1.8 | +5.90% | 6.41% | 0.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +5.23% | 5.70% | 0.9 |
+| VRAM Session | 54.0 | 53.3 | +0.95% | 5.59% | 0.2 |
+- earlyes-v1 note: an ES-early dispatch right after Literals, with no barrier. One group per frame waits (bounded) for the frame's Lit/Seq done flags, then executes it; an atomic claim makes the existing post-barrier ES an idempotent fallback. Byte-exact; the early path took essentially all frames (post-ES about 0.1 ms). But the session did not improve: eval 1.002 / 0.991; 6-session 1.116 UPLOAD (se 6.7%) / 1.023 VRAM -> REJECT. The waiting ES groups occupy wave slots and CU resources while Seq/Lit run, so the overlap is not free when Seq/Lit already fill the GPU at b128. A possible v2 would launch early-ES groups only for frames already complete (a host-sized second dispatch or an indirect dispatch fed by the last-arriver); otherwise this lever is closed at b128.

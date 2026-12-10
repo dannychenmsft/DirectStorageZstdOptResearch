@@ -2530,6 +2530,12 @@ ZSTDGPU_ENUM(Status) zstdgpu_RetireSessionBatches(zstdgpu_SessionContext inSessi
     return ZSTDGPU_ENUM_CONST(StatusInvalidArgument);
 }
 
+zstdgpu_PerRequestContext zstdgpu_GetSessionPerRequestContext(zstdgpu_SessionContext inSession)
+{
+    ZSTDGPU_ASSERT(NULL != inSession && inSession->thisMemoryBlock == (void *)inSession);
+    return (NULL != inSession) ? &inSession->req : NULL;
+}
+
 static uint32_t zstdgpu_NextResumeTag(uint32_t tag)
 {
     // 0 never names a valid record.

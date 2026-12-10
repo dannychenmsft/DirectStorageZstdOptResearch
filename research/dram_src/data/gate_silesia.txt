@@ -1,0 +1,12 @@
+P:\Code\zstd_ci_data\zstd_content\public\silesia\dickens.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\mozilla.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\mr.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\nci.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\ooffice.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\osdb.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\reymont.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\samba.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\sao.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\webster.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\x-ray.zst
+P:\Code\zstd_ci_data\zstd_content\public\silesia\xml.zst

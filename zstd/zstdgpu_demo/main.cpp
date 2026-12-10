@@ -1179,6 +1179,7 @@ struct DemoCtx
     ID3D12Heap                 *sessionDefaultHeap;
     ID3D12Heap                 *sessionUploadHeap;
     ID3D12DescriptorHeap       *sessionDescriptorHeap;
+    ID3D12Resource             *padBuffer;
     ID3D12Heap                 *readbackHeap[3];
     ID3D12Heap                 *uploadHeap[3];
     ID3D12Heap                 *defaultHeap[3];
@@ -1212,6 +1213,7 @@ static void demoCleanup(DemoCtx *ctx)
     D3D12AID_SAFE_RELEASE(ctx->sessionDescriptorHeap);
     D3D12AID_SAFE_RELEASE(ctx->sessionUploadHeap);
     D3D12AID_SAFE_RELEASE(ctx->sessionDefaultHeap);
+    D3D12AID_SAFE_RELEASE(ctx->padBuffer);
     if (NULL != ctx->sessionInput.bufGpu)
         d3d12aid_MappedBuffer_Release(&ctx->sessionInput);
     if (NULL != ctx->sessionInputRefs.bufGpu)
@@ -1461,6 +1463,10 @@ static int demoRun(void *demoCtx)
     FILE                      *&csvFile                      = ctx->csvFile;
 
     bool extMem = false;
+    bool srcL0 = false;
+    bool srcUpload = false;
+    bool noStablePower = false;
+    uint32_t padMb = 0;
     bool blkCnt = false;
     bool forceEstBlk = false;
     bool seqCnt = false;
@@ -1631,6 +1637,22 @@ static int demoRun(void *demoCtx)
                 {
                     extMem = true;
                 }
+                else if (0 == wcscmp(argv[argi], L"--src-l0"))
+                {
+                    srcL0 = true;
+                }
+                else if (0 == wcscmp(argv[argi], L"--src-upload"))
+                {
+                    srcUpload = true;
+                }
+                else if (0 == wcscmp(argv[argi], L"--no-stable-pwr"))
+                {
+                    noStablePower = true;
+                }
+                else if (0 == wcscmp(argv[argi], L"--pad-mb") && argi + 1 < argc)
+                {
+                    padMb = (uint32_t)_wtoi(argv[++argi]);
+                }
                 else if (0 == wcscmp(argv[argi], L"--blk-cnt"))
                 {
                     blkCnt = true;
@@ -1759,6 +1781,10 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--d3d-gfx                 [Optional] Enables D3D12 Graphics queue (DIRECT), otherwise COMPUTE (by default).\n");
                 debugPrint(L"\t--run-cnt <count>         [Optional] The number of times to repeat the experiment.\n");
                 debugPrint(L"\t--ext-mem                 [Optional] Enables external heaps so the library doesn't create them. With --ssm, --seq-cnt or --out-kb, decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself.\n");
+                debugPrint(L"\t--src-l0                  [Optional] With a session (see --ext-mem), places the compressed input in system memory (CUSTOM heap, MEMORY_POOL_L0) instead of VRAM, so the shaders read the source over PCIe.\n");
+                debugPrint(L"\t--src-upload              [Optional] With a session (see --ext-mem), the shaders read the compressed input directly from the CPU-written UPLOAD heap buffer (system memory, no GPU copy).\n");
+                debugPrint(L"\t--no-stable-pwr           [Optional] Skip SetStablePowerState(TRUE). On RDNA4 stable power down-clocks the GPU and adds large per-process timing noise.\n");
+                debugPrint(L"\t--pad-mb <MB>             [Optional] Diagnostic: allocate a dummy VRAM buffer of <MB> MiB before all other resources to shift their placement.\n");
                 debugPrint(L"\t--blk-cnt                 [Optional] Uses SetupFrameInfoConstants path (user-specified block counts from CPU pre-scan).\n");
     debugPrint(L"\t--force-est-blk           [Optional, diagnostic] Forces '--ssm' to use ESTIMATED block counts instead of the exact\n");
     debugPrint(L"\t                                     pre-scan. The estimate is unsound, so the decode is expected to be WRONG; the\n");
@@ -1972,6 +1998,18 @@ static int demoRun(void *demoCtx)
      *  batch into dispatches of the session's output budget itself.
      */
     const bool useSession = extMem && !perStage && (ssm || seqCnt || 0 != outBudgetBytes);
+    if ((srcL0 || srcUpload) && !useSession)
+    {
+        debugPrint(L"[ERROR] --src-l0/--src-upload require the session path (--ext-mem with --ssm, --seq-cnt or --out-kb).\n");
+        ctx->retv = 1;
+        return 0;
+    }
+    if (srcL0 && srcUpload)
+    {
+        debugPrint(L"[ERROR] --src-l0 and --src-upload are mutually exclusive.\n");
+        ctx->retv = 1;
+        return 0;
+    }
 
     // --out-kb without a session: every batch is decoded as a series of partial-decode requests (see the batch loop).
     const bool partial = 0 != outBudgetBytes && !useSession;
@@ -1993,7 +2031,14 @@ static int demoRun(void *demoCtx)
         ctx->retv = ERROR_SYSTEM_DEVICE_NOT_FOUND;
         return 0;
     }
-    device->SetStablePowerState(TRUE);
+    if (!noStablePower)
+        device->SetStablePowerState(TRUE);
+    if (padMb > 0)
+    {
+        // Diagnostic: a dummy VRAM allocation made before every other resource shifts their physical placement.
+        D3D12_RESOURCE_DESC padDesc;
+        ctx->padBuffer = d3d12aid_Resource_CreateCommitted_WithHeapType(device, d3d12aid_Resource_InitAsBuffer(&padDesc, (uint64_t)padMb << 20), D3D12_HEAP_TYPE_DEFAULT);
+    }
 
 #ifdef _GAMING_XBOX
     d3d12aid_CmdQueue_Create(&cmdQueue, device, kBackBufferCount, 1u, D3D12_COMMAND_LIST_TYPE_DIRECT);
@@ -2211,6 +2256,22 @@ static int demoRun(void *demoCtx)
         // One spare dword so a batch that fills the buffer exactly keeps the append cursor resettable (see maxRefsSizeInBytes).
         d3d12aid_MappedBuffer_Create(&ctx->sessionInput, device, 1u, maxBatchSpanAligned + 4u, D3D12_HEAP_TYPE_UPLOAD);
         d3d12aid_MappedBuffer_Create(&ctx->sessionInputRefs, device, 1u, maxRefsSizeInBytes, D3D12_HEAP_TYPE_UPLOAD);
+        if (srcL0)
+        {
+            // Re-home the GPU-side compressed input into system memory (MEMORY_POOL_L0, GPU-only access): the shaders
+            // then read the source over PCIe, while every other buffer stays in VRAM.
+            D3D12_RESOURCE_DESC   l0Desc;
+            D3D12_HEAP_PROPERTIES l0Props;
+            D3D12AID_SAFE_RELEASE(ctx->sessionInput.bufGpu);
+            ctx->sessionInput.bufGpu = d3d12aid_Resource_CreateCommitted_WithStateHeapPropsAndFlags(device,
+                d3d12aid_Resource_InitAsBuffer(&l0Desc, maxBatchSpanAligned + 4u), D3D12_RESOURCE_STATE_COMMON,
+                d3d12aid_HeapProps_InitCustom(&l0Props, D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE, D3D12_MEMORY_POOL_L0), D3D12_HEAP_FLAG_NONE);
+            debugPrint(L"[INFO] Source: compressed input in system memory (CUSTOM heap, MEMORY_POOL_L0).\n");
+        }
+        else if (srcUpload)
+        {
+            debugPrint(L"[INFO] Source: compressed input read directly from the CPU-written UPLOAD heap (no GPU copy).\n");
+        }
     }
 
     uint64_t readbackHeapSize[3] = { 0, 0, 0 };
@@ -2477,15 +2538,25 @@ static int demoRun(void *demoCtx)
                     if (dispatchIdx > 0)
                     {
                         D3D12_RESOURCE_BARRIER toCopyDest[2];
-                        d3d12aid_Resource_TransitionBarrier(&toCopyDest[0], ctx->sessionInput.bufGpu, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-                        d3d12aid_Resource_TransitionBarrier(&toCopyDest[1], ctx->sessionInputRefs.bufGpu, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-                        cmdList->ResourceBarrier(2u, toCopyDest);
+                        uint32_t toCopyDestCount = 0;
+                        if (!srcUpload)
+                            d3d12aid_Resource_TransitionBarrier(&toCopyDest[toCopyDestCount ++], ctx->sessionInput.bufGpu, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                        d3d12aid_Resource_TransitionBarrier(&toCopyDest[toCopyDestCount ++], ctx->sessionInputRefs.bufGpu, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                        cmdList->ResourceBarrier(toCopyDestCount, toCopyDest);
                     }
                     d3d12aid_MappedBuffer_Append(&ctx->sessionInput, 0, stagedPtr, batchSpanAl);
                     d3d12aid_MappedBuffer_Append(&ctx->sessionInputRefs, 0, batchInRefs, sizeof(zstdgpu_OffsetAndSize) * fbInfo.frameCount);
-                    d3d12aid_MappedBuffer_Transfer(cmdList, &ctx->sessionInput, 0);
+                    if (srcUpload)
+                    {
+                        // The shaders read the UPLOAD buffer itself (GENERIC_READ includes NON_PIXEL_SHADER_RESOURCE).
+                        ctx->sessionInput.offsInBytes = 0;
+                    }
+                    else
+                    {
+                        d3d12aid_MappedBuffer_Transfer(cmdList, &ctx->sessionInput, 0);
+                        d3d12aid_MappedBuffer_EndTransfer(&barriers[bufferCount ++], &ctx->sessionInput, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    }
                     d3d12aid_MappedBuffer_Transfer(cmdList, &ctx->sessionInputRefs, 0);
-                    d3d12aid_MappedBuffer_EndTransfer(&barriers[bufferCount ++], &ctx->sessionInput, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                     d3d12aid_MappedBuffer_EndTransfer(&barriers[bufferCount ++], &ctx->sessionInputRefs, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                 }
 
@@ -2521,7 +2592,7 @@ static int demoRun(void *demoCtx)
                     ZSTDGPU_ENUM(Status) submitStatus = ZSTDGPU_ENUM_CONST(StatusSuccess);
                     d3d12aid_Timestamp_PushScope(Session_Stamp, timestamps, cmdList,
                         submitStatus = zstdgpu_SubmitAllStagesWithExternalMemory(&sessionBatchId, ctx->session,
-                            ctx->sessionInput.bufGpu, batchSpanAl, ctx->sessionInputRefs.bufGpu, fbInfo.frameCount,
+                            srcUpload ? ctx->sessionInput.bufCpu[0] : ctx->sessionInput.bufGpu, batchSpanAl, ctx->sessionInputRefs.bufGpu, fbInfo.frameCount,
                             zstdUnCompressedFramesMemory.bufGpu, zstdUnCompressedFramesMemorySizeInBytes, zstdUnCompressedFramesRefs.bufGpu, batchOutRefs,
                             zstdFrameStatus.bufGpu);
                     );
@@ -2602,6 +2673,10 @@ static int demoRun(void *demoCtx)
                 if (!useSession)
                 {
                     zstdgpu_ReadbackTimestamps(perRequestContext, cmdList);
+                }
+                else if (prfLevel > 1)
+                {
+                    zstdgpu_ReadbackTimestamps(zstdgpu_GetSessionPerRequestContext(ctx->session), cmdList);
                 }
                 if ((simGpu || chkGpu) && sweep == 0 && !skipRefValidation && !partial && !useSession)
                 {
@@ -2893,12 +2968,33 @@ static int demoRun(void *demoCtx)
 
                 if (useSession)
                 {
-                    // A session is timed as a whole by the demo's own timestamps; its dispatches are not split by stage.
+                    // A session is timed as a whole by the demo's own timestamps. With --prf-lvl 2 the per-pass columns
+                    // come from the session's request context and describe its last request (the whole batch when the
+                    // batch fits one output budget).
+                    zstdgpu_PerRequestContext sessionReq = (prfLevel > 1) ? zstdgpu_GetSessionPerRequestContext(ctx->session) : NULL;
                     if (NULL != csvFile && 0 == dispatchIdx)
-                        fwprintf_s(csvFile, L"RunIdx,Session (us),Bandwidth (GB/s)\n");
+                    {
+                        fwprintf_s(csvFile, L"RunIdx,Session (us),");
+                        for (uint32_t s = 0; NULL != sessionReq && s < 3; ++s)
+                        {
+                            static const wchar_t *kStageNames[3] = { L"Stage 0", L"Stage 1", L"Stage 2" };
+                            timestampScopeCount = _countof(timestampScopeClocks);
+                            zstdgpu_RetrieveTimestamps(timestampScopeNames, timestampScopeClocks, &timestampScopeCount, sessionReq, s);
+                            WRITE_CSV_HEADER(csvFile, kStageNames[s], timestampScopeCount, timestampScopeNames);
+                        }
+                        fwprintf_s(csvFile, L"Bandwidth (GB/s)\n");
+                    }
                     clksAll = d3d12aid_Timestamps_GetScopeDelta(&timestamps, kBackBufferIndex, Session_Stamp);
                     if (NULL != csvFile)
+                    {
                         fwprintf_s(csvFile, L"%u,%llu,", dispatchIdx, (freqGpuClocks != 0) ? (clksAll * 1000000) / freqGpuClocks : 0ull);
+                        for (uint32_t s = 0; NULL != sessionReq && s < 3; ++s)
+                        {
+                            timestampScopeCount = _countof(timestampScopeClocks);
+                            clks = zstdgpu_RetrieveTimestamps(timestampScopeNames, timestampScopeClocks, &timestampScopeCount, sessionReq, s);
+                            WRITE_CSV_STAGE(csvFile, clks, timestampScopeCount, timestampScopeClocks);
+                        }
+                    }
                 }
                 else
                 {

@@ -476,6 +476,13 @@ ZSTDGPU_API zstdgpu_Status zstdgpu_DestroySessionContext(void **outMemoryBlock, 
 ZSTDGPU_API zstdgpu_Status zstdgpu_RetireSessionBatches(zstdgpu_SessionContext inSession, uint64_t completedBatchId);
 
 /**
+ *  @brief      Profiling aid: returns the per-request context a session records its requests with, so the caller can
+ *              use `zstdgpu_ReadbackTimestamps`/`zstdgpu_RetrieveTimestamps` on it. Each request resets the timestamps,
+ *              so they describe the last request recorded (the whole batch when it fits one output budget).
+ */
+ZSTDGPU_API zstdgpu_PerRequestContext zstdgpu_GetSessionPerRequestContext(zstdgpu_SessionContext inSession);
+
+/**
  *  @brief      Records the decompression of one batch of frames into the session's command list.
  *
  *  The batch is split into dispatches of at most the session's `outputBudgetBytes` of output, planned from

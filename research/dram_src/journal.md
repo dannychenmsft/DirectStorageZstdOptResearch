@@ -1992,3 +1992,21 @@ Session confirm ab.py 6x3 vs ldsdecode build (box load 18-21%, noisy): b128 0.93
 | UPLOAD Stage 1 | 1.8 | 1.8 | -4.36% | 6.19% | -0.7 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -3.09% | 5.20% | -0.6 |
 | VRAM Session | 68.0 | 97.0 | -29.93% | 1.21% | -35.3 |
+
+## exp-1-seqpendnobranch-v1 — Arena LdsDecode loop: branch-free pending step (no-op initial pending sequence)  [ACCEPT]
+
+- time 2026-12-10T00:33:20, explorer `exp-1`, class `instr`, stage `DecompressSequences`, on best `2d32b2c`
+- hypothesis: The lane-0 decode loop of _64_LdsOutCache_128 spends 3 taken branches per sequence; one uniform branch pair (s_cmp/s_cbranch + taken s_branch around the pending block, seqIdxInBatch != 0) splits the step into basic blocks the LLVM scheduler cannot interleave. Making the pending step unconditional removes 2 taken branches + the block-boundary movs and lets the pending resolve/LDS stores interleave with the decode math while the table/window ds_loads are in flight.
+- verdict: **ACCEPT** — UPLOAD source passes +4.12% Z 4.2 (session +2.65%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 71.3 | 69.4 | +2.65% | 1.03% | 2.5 |
+| UPLOAD Stage 2 | 68.7 | 66.9 | +2.71% | 0.99% | 2.7 |
+| UPLOAD Source passes | 42.7 | 41.0 | +4.12% | 0.95% | 4.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 35.9 | 34.2 | +5.01% | 1.55% | 3.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.6 | 28.4 | +0.54% | 1.18% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.9 | 2.0 | -89.13% | 351.47% | -2.3 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +0.93% | 2.17% | 0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.93% | 1.77% | 0.5 |
+| VRAM Session | 69.0 | 67.6 | +2.06% | 0.21% | 9.7 |

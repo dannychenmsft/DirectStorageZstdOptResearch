@@ -1,15 +1,15 @@
 {
- "iterations": 138,
+ "iterations": 139,
  "accepts": 40,
  "last": {
-  "id": "exp-1-seqmasktrim-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 7.045,
-  "upload_z": 3.76,
-  "time": "2026-12-10T07:13:44"
+  "id": "exp-2-hufw-wave-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 1.749,
+  "upload_z": 1.03,
+  "time": "2026-12-10T07:16:00"
  },
- "best_commit": "19c0133",
+ "best_commit": "51d62c7",
  "queue": [
-  "exp-2-hufw-wave-v1"
+  "exp-3-seqarenaslots-v2"
  ]
 }

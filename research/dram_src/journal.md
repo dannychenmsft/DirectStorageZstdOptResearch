@@ -2980,3 +2980,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 50.4 | 46.9 | +5.73% | 10.61% | 0.5 |
 
 - seqmasktrim-v1 note: clean ACCEPT as 19c0133. Seq 0.909 / 0.913 (eval / extension, UPLOAD) and 0.891 (VRAM); session 0.969 / 0.971 / 0.946. ES is about 1.03, the usual overlap redistribution. The model's prediction held: the lane-0 cut is about 8 stall cycles per step with no flush cost, and Seq dropped about 9%. Lesson: removing dependent state-mask ops (storing the precomputed mask, using bfm-based masks, and taking constant-table bits) pays off on the lane-0 chain.
+
+## exp-2-hufw-wave-v1 — Decompress Huffman Weights: one 32-lane wave per stream, all walk memory preloaded in one round trip, register-only walk via v_readlane  [REJECT]
+
+- time 2026-12-10T07:16:00, explorer `exp-2`, class `dep-chain/critical-path`, stage `hufweights`, on best `51d62c7`
+- hypothesis: DHW is on the pre-Sequences/Literals critical path (ParseBlocks -> InitFse(HufW) -> DHW -> DecodeHufW -> Lit). Today one thread walks each stream serially: every iteration waits on a dependent FSE table load (s_load + s_wait_kmcnt 0) plus a refill, about 100-130 dependent L2/PCIe round trips for a 255-weight stream, and the whole pass waits for its slowest stream. Measured about 27 us per batch, about 0.68 ms per UPLOAD session at rep b128. A wave per stream can load everything the walk can touch up front: the table is at most 64 elements (accuracy log clamped to 6), and a stream under 128 bytes has at most 32 refills. After 3 round trips, the walk becomes pure SALU/v_readlane.
+- verdict: **REJECT** — UPLOAD source passes +1.75% Z 1.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.06%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 46.8 | 46.2 | +1.06% | 1.57% | 0.7 |
+| UPLOAD Stage 2 | 44.2 | 43.7 | +0.93% | 1.58% | 0.6 |
+| UPLOAD Source passes | 28.7 | 28.2 | +1.75% | 1.67% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 23.9 | 23.7 | +0.55% | 1.73% | 0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 18.1 | 18.1 | -0.02% | 1.45% | -0.0 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | +2.45% | 1.95% | 1.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +1.55% | 1.61% | 0.9 |
+| VRAM Session | 43.5 | 44.1 | -1.39% | 2.08% | -0.7 |
+
+- hufw-wave-v1 note: Huffman Weights decoded by one 32-lane wave per stream (3 round trips instead of about 100-130 dependent ones). The gate passed, including fuzz. Session UPLOAD was 0.974 / 1.005 in eval + extension and 1.009 in the 6-session confirmation; VRAM was 1.014 and 0.999. Stage 1 was 1.042 / 1.005. Neutral -> **REJECT**: this isn't an instruction cut, it's a 12 KB structural patch with range clamps, and it shows no measurable benefit. The weights pass is off the critical path, or too small at rep b128.

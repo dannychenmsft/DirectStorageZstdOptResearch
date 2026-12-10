@@ -2343,3 +2343,20 @@ seqfirst cross-check (4 sessions x 3 runs, prev=ctz64): b512 UPLOAD 0.889 (+12.5
 | UPLOAD Stage 1 | 1.8 | 1.8 | +3.45% | 3.48% | 1.0 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +2.57% | 2.80% | 0.9 |
 | VRAM Session | 59.8 | 65.0 | -8.06% | 2.76% | -3.2 |
+
+## exp-4-exseq-loadpre-v1 — ES group loop: compute next group load indices with its metadata (before the store), test j>k first  [REJECT]
+
+- time 2026-12-10T02:26:03, explorer `exp-4`, class `compute`, stage `ExecuteSequences`, on best `f402729`
+- hypothesis: storepre showed the post-wait chain (store wait -> store -> next group load issue) is what ES pays per group. Base still runs exec restore, two s_cmp/branch (one taken), 4 VALU index adds and 2 waits between the store and the next buffer_loads. The indices depend only on gs and the owner values, already known before the store, so compute them in the metadata block (hidden under the load flight) and let the loads follow the store directly.
+- verdict: **REJECT** — UPLOAD source passes -1.23% Z -0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.07%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 62.7 | 63.2 | -1.07% | 2.49% | -0.4 |
+| UPLOAD Stage 2 | 60.1 | 60.5 | -1.04% | 2.48% | -0.4 |
+| UPLOAD Source passes | 35.1 | 35.5 | -1.23% | 2.46% | -0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 30.5 | 30.8 | -1.27% | 2.51% | -0.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.5 | 27.7 | -0.85% | 2.58% | -0.3 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -2.64% | 2.79% | -1.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -2.80% | 2.49% | -1.2 |
+| VRAM Session | 61.5 | 62.4 | -1.41% | 2.17% | -0.7 |

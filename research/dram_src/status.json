@@ -1,15 +1,13 @@
 {
- "iterations": 103,
+ "iterations": 104,
  "accepts": 36,
  "last": {
-  "id": "exp-3-seq-buildwave2-v1",
+  "id": "exp-4-exseq-loadpre-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.592,
-  "upload_z": 0.38,
-  "time": "2026-12-10T02:23:49"
+  "upload_speedup_pct": -1.233,
+  "upload_z": -0.51,
+  "time": "2026-12-10T02:26:03"
  },
- "best_commit": "8de5271",
- "queue": [
-  "exp-4-exseq-loadpre-v1"
- ]
+ "best_commit": "f402729",
+ "queue": []
 }

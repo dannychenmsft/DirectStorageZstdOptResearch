@@ -102,3 +102,4 @@ exp-3-seq-wave32-v1,latency,"Decompress Sequences (MultiStream_64_LdsOutCache_12
 exp-2-seqfirst-v1,scheduling / dispatch order,Stage 2 overlapped span: Decompress Sequences (arena _64_LdsOutCache_128) + Decompress Literals,ACCEPT,5.472
 exp-4-exseq-storepre-v1,compute,ExecuteSequences,REJECT,0.433
 exp-3-seq-buildwave2-v1,latency,Decompress Sequences prologue (MultiStream_64_LdsOutCache_128 FSE table build),REJECT,0.592
+exp-4-exseq-loadpre-v1,compute,ExecuteSequences,REJECT,-1.233

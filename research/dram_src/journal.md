@@ -2228,3 +2228,21 @@ eval: UPLOAD source +0.5% Z 0.4; VRAM session -1.9% se 2.5%. 6-session confirm: 
 | UPLOAD Stage 1 | 1.8 | 1.8 | -0.14% | 1.64% | -0.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.58% | 1.39% | -0.4 |
 | VRAM Session | 62.5 | 63.1 | -1.10% | 2.59% | -0.4 |
+
+## exp-2-litrefillahead-v1 — Literals interior 4-decode loop: refill U64s for 4 groups loaded at once (ahead sets), 8 groups per branch-free iteration, so the refill s_wait_loadcnt sits 1-3.5 groups after issue instead of every group at 1  [REJECT]
+
+- time 2026-12-10T02:01:13, explorer `exp-2`, class `dep-chain / deep-prefetch`, stage `Literals (ZstdGpuInitHuffmanTableAndDecompressLiterals, overlapped Lit+Seq span)`, on best `b098581`
+- hypothesis: The Literals lane chain still has one exposed source round trip per 4-symbol group: Prefetch issues buffer_load_b64 at the group start and the swap at the group end waits s_wait_loadcnt 0x0 (ISA: issued 4 ds_loads earlier). The seqrarefree lesson says removing a wait/branch from a lane-0 chain wins. Loading the 4 possible next U64s for the next 4 groups at once (a group moves the stream by at most 1 U64) turns 4 waits at distance 1 group into 1 at distance 1 plus 3 already satisfied, and unrolling 8 groups removes 7 of 8 back-edges.
+- verdict: **REJECT** — UPLOAD source passes +0.87% Z 1.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.34%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 63.7 | 62.8 | +1.34% | 1.26% | 1.1 |
+| UPLOAD Stage 2 | 61.2 | 60.4 | +1.27% | 1.15% | 1.1 |
+| UPLOAD Source passes | 36.2 | 35.9 | +0.87% | 0.90% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 29.4 | 30.1 | -2.47% | 1.90% | -1.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.5 | 26.9 | +1.96% | 1.74% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.1 | 1.2 | -60.96% | 198.49% | -0.8 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +2.96% | 3.38% | 0.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.98% | 2.78% | 0.7 |
+| VRAM Session | 61.6 | 63.7 | -3.33% | 3.62% | -1.0 |

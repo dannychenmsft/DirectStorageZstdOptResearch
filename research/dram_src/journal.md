@@ -1642,3 +1642,21 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 | 2.0 | 2.0 | +3.58% | 1.59% | 2.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.3 | +2.68% | 1.36% | 1.9 |
 | VRAM Session | 142.0 | 133.5 | +6.36% | 1.81% | 3.3 |
+
+## exp-2-arena16-v1 — Session (FSE arena) sequences kernel on AMD: new MultiStream_16_LdsOutCache_64 variant (8 streams/group, 4 per wave64) instead of MultiStream_8_LdsOutCache_64 (16 streams/group)  [ACCEPT]
+
+- time 2026-12-09T23:18:45, explorer `exp-2`, class `dispatch-shape`, stage `decompress-sequences`, on best `64a8bb3`
+- hypothesis: arena8 (32 -> 16 streams/group) cut Decompress Sequences ~20% and won at every batch size, including b512, where 74 groups already covered all 32 WGPs. So most of the gain came from the per-wave lockstep coupling, not only from WGP coverage. Each decode step waits for the slowest of the wave's streams' loads: 3 FSE table loads, the 64-bit window, and the dependent baseline lookups. Each 64-sequence phase also pays one flush iteration per stream of the wave. After seqwindow the step has fewer ALU, so load latency is a larger share and coupling matters more. Halving the streams per group again (8 per wave64 -> 4) halves both. At b128 it also spreads a batch over 37 groups instead of 19, so all 32 WGPs are in use instead of 19.
+- verdict: **ACCEPT** — UPLOAD source passes +10.38% Z 13.3 (session +7.60%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 133.6 | 124.2 | +7.60% | 0.70% | 10.1 |
+| UPLOAD Stage 2 | 130.8 | 121.4 | +7.71% | 0.68% | 10.6 |
+| UPLOAD Source passes | 99.3 | 90.0 | +10.38% | 0.71% | 13.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 80.8 | 71.5 | +13.10% | 0.65% | 17.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 34.3 | 34.2 | +0.32% | 0.77% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.3 | -0.55% | 0.84% | -0.7 |
+| UPLOAD Stage 1 | 2.0 | 1.9 | +3.54% | 2.61% | 1.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +2.59% | 2.38% | 1.1 |
+| VRAM Session | 132.0 | 120.9 | +9.17% | 0.52% | 16.2 |

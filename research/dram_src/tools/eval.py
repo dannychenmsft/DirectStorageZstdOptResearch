@@ -54,6 +54,8 @@ def wait_quiet(limit=30.0, tries=20):
 
 
 def revert():
+    # git apply --3way stages new files; unstage them so clean removes them.
+    git('reset', '-q', 'HEAD', '--', 'zstd/zstdgpu')
     git('checkout', 'HEAD', '--', 'zstd/zstdgpu')
     git('clean', '-fdq', 'zstd/zstdgpu')
 

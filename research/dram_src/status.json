@@ -1,13 +1,13 @@
 {
- "iterations": 30,
+ "iterations": 34,
  "accepts": 8,
  "last": {
-  "id": "exp-3-s0streamwarm-v1",
+  "id": "exp-4-seqarena-nextdw-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.977,
-  "upload_z": 0.71,
-  "time": "2026-12-09T20:18:21"
+  "upload_speedup_pct": null,
+  "upload_z": null,
+  "time": "2026-12-09T20:24:49"
  },
- "best_commit": "655cbd5",
+ "best_commit": "5645b01",
  "queue": []
 }

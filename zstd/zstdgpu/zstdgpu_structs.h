@@ -1986,6 +1986,23 @@ static inline uint32_t zstdgpu_BlockWindowContains(uint32_t blockOrdinal, uint32
 #define kzstdgpu_PartialDecode_EntropyOnlyCount 18u     // table-defining blocks re-parsed ahead of the window
 #define kzstdgpu_PartialDecode_WindowReachesEnd 19u     // the window took the frame's last block
 
+/**
+ *  The last frame's window as planned by the count pass, before the block slot caps are known (see
+ *  `zstdgpu_ParseFrames_PlanLastFrameInGroup`). The planning dispatch takes it as is unless a cap would close the
+ *  window earlier, in which case it walks the frame itself. `PlanValid` is rewritten by every count pass of a
+ *  partial decode; any value other than 1 means "no plan".
+ */
+#define kzstdgpu_PartialDecode_PlanValid        20u
+#define kzstdgpu_PartialDecode_PlanWindowStart  21u
+#define kzstdgpu_PartialDecode_PlanWindowCount  22u
+#define kzstdgpu_PartialDecode_PlanEntropyOnly  23u
+#define kzstdgpu_PartialDecode_PlanReachesEnd   24u
+#define kzstdgpu_PartialDecode_PlanRaw          25u     // RAW blocks in the window
+#define kzstdgpu_PartialDecode_PlanRle          26u     // RLE blocks in the window
+#define kzstdgpu_PartialDecode_PlanCmp          27u     // compressed blocks in the window (entropy-only excluded)
+#define kzstdgpu_PartialDecode_PlanRawBytes     28u
+#define kzstdgpu_PartialDecode_PlanRleBytes     29u
+
 // `partialFlags` root constant of the frame parser.
 #define kzstdgpu_PartialDecodeFlag_ResumeFirstFrame 1u  // frame 0 resumes from the record
 #define kzstdgpu_PartialDecodeFlag_LastFramePartial 2u  // the last frame stops at `lastFrameLimit`

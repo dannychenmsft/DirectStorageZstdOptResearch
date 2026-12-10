@@ -528,6 +528,21 @@ static inline uint32_t zstdgpu_IsTableDefiningOrdinal(uint32_t ordinal, uint32_t
     return (ordinal == def0 || ordinal == def1 || ordinal == def2 || ordinal == def3) ? 1u : 0u;
 }
 
+/**
+ *  A shader that defines `ZSTDGPU_PARSE_FRAMES_PLAN_LDS` (a `groupshared` array of
+ *  `2 * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + kzstdgpu_PlanLds_HeaderDwords` dwords) lets the count pass plan a
+ *  partial decode's last frame (see `zstdgpu_ParseFrames_PlanLastFrameInGroup`). Layout: one
+ *  `{ blockOffs, blockSize | blockType << 21 }` pair per window candidate, then the header below.
+ */
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+#define kzstdgpu_PlanLds_Valid          (2u * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + 0u)
+#define kzstdgpu_PlanLds_Count          (2u * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + 1u)
+#define kzstdgpu_PlanLds_EntropyOnly    (2u * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + 2u)
+#define kzstdgpu_PlanLds_WindowStart    (2u * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + 3u)
+#define kzstdgpu_PlanLds_NeedBytes      (2u * ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS + 4u)
+#define kzstdgpu_PlanLds_HeaderDwords   5u
+#endif
+
 static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgpu_FrameInfo) outFrameInfo,
                                                   ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize) outBlocksRAWRefs,
                                                   ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize) outBlocksRLERefs,
@@ -550,6 +565,7 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
                                                   uint32_t capRaw,
                                                   uint32_t capRle,
                                                   uint32_t capCmp,
+                                                  uint32_t recordWindow,
                                                   ZSTDGPU_PARAM_INOUT(uint32_t) outWindowCount,
                                                   ZSTDGPU_PARAM_INOUT(uint32_t) outEntropyOnlyCount,
                                                   ZSTDGPU_PARAM_INOUT(uint32_t) outWindowReachesEnd)
@@ -557,6 +573,9 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
     outWindowCount = 0;
     outEntropyOnlyCount = 0;
     outWindowReachesEnd = 0;
+#ifndef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+    ZSTDGPU_UNUSED(recordWindow);
+#endif
     uint32_t statusFlag;
     zstdgpu_ParseFrameHeader(outFrameInfo.windowSize, outFrameInfo.uncompSize, outFrameInfo.dictionary, statusFlag, bits);
 
@@ -688,6 +707,13 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
 
         if (0 != inWindow)
         {
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+            if (0 != recordWindow && outWindowCount < ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS)
+            {
+                ZSTDGPU_PARSE_FRAMES_PLAN_LDS[2u * outWindowCount + 0u] = blockOffs;
+                ZSTDGPU_PARSE_FRAMES_PLAN_LDS[2u * outWindowCount + 1u] = blockSize | (blockType << 21u);
+            }
+#endif
             outWindowCount += 1u;
             takenRaw += isRaw ? 1u : 0u;
             takenRle += isRle ? 1u : 0u;
@@ -773,10 +799,151 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
     return frameStatus;
 }
 
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+/**
+ *  Count pass, partial decode: plans the last frame's window in the group that holds the last frame, so that the
+ *  planning dispatch does not have to walk the frame again. The last frame's lane has already recorded every
+ *  window candidate (each block from the window start to the end of the frame) in LDS during its count walk.
+ *  The window closes at the first candidate whose preceding candidates' lower bounds reach `needBytes`; here the
+ *  lower bounds are read by the whole wave at once instead of one block after another. The block slot caps are
+ *  only known once every other frame is counted, so they are applied (or the plan dropped) by the planning
+ *  dispatch, in `zstdgpu_ParseFrames_ApplyPlannedLastFrame`.
+ */
+static inline void zstdgpu_ParseFrames_PlanLastFrameInGroup(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseFrames_SRT) srt)
+{
+    const uint32_t valid = WaveReadLaneFirst(ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_Valid]);
+    const uint32_t n     = WaveReadLaneFirst(ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_Count]);
+    if (1u != valid || n > ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS)
+    {
+        if (WaveIsFirstLane())
+        {
+            srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanValid] = 0u;
+        }
+        return;
+    }
+    const uint32_t needBytes = WaveReadLaneFirst(ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_NeedBytes]);
+    const uint32_t laneCount = WaveActiveCountBits(true);
+    const uint32_t laneRank  = WavePrefixCountBits(true);
+
+    // At most `ZSTDGPU_PARSE_FRAMES_PLAN_LDS_BLOCKS` lower bounds of < 2^21 each: the sums below cannot wrap, so
+    // they match the parser's saturating sum.
+    uint32_t windowCount = n;
+    uint32_t lowerBoundTaken = 0;
+    uint32_t takenRaw = 0, takenRle = 0, takenCmp = 0, bytesRaw = 0, bytesRle = 0;
+    for (uint32_t base = 0; base < n; base += laneCount)
+    {
+        const uint32_t idx = base + laneRank;
+        const uint32_t has = (idx < n) ? 1u : 0u;
+        uint32_t blockOffs = 0;
+        uint32_t sizeType = 0;
+        if (0 != has)
+        {
+            blockOffs = ZSTDGPU_PARSE_FRAMES_PLAN_LDS[2u * idx + 0u];
+            sizeType  = ZSTDGPU_PARSE_FRAMES_PLAN_LDS[2u * idx + 1u];
+        }
+        const uint32_t blockSize = sizeType & 0x1fffffu;
+        const uint32_t blockType = sizeType >> 21u;
+
+        uint32_t lowerBound = (0 != has) ? blockSize : 0u;
+        ZSTDGPU_BRANCH if (0 != has && 2u == blockType)
+        {
+            lowerBound = zstdgpu_CompressedBlockLowerBound(srt.inCompressedData, blockOffs, blockSize, srt.compressedBufferSizeInBytes);
+        }
+
+        const uint32_t takenBefore = lowerBoundTaken + WavePrefixSum(lowerBound);
+        windowCount = WaveActiveMin((0 != has && takenBefore >= needBytes) ? idx : n);
+
+        const uint32_t take = (0 != has && idx < windowCount) ? 1u : 0u;
+        takenRaw += WaveActiveSum((0 != take && 0u == blockType) ? 1u : 0u);
+        takenRle += WaveActiveSum((0 != take && 1u == blockType) ? 1u : 0u);
+        takenCmp += WaveActiveSum((0 != take && 2u == blockType) ? 1u : 0u);
+        bytesRaw += WaveActiveSum((0 != take && 0u == blockType) ? blockSize : 0u);
+        bytesRle += WaveActiveSum((0 != take && 1u == blockType) ? blockSize : 0u);
+
+        if (windowCount < n)
+            break;
+
+        lowerBoundTaken += WaveActiveSum(lowerBound);
+    }
+
+    if (WaveIsFirstLane())
+    {
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanWindowStart] = ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_WindowStart];
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanWindowCount] = windowCount;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanEntropyOnly] = ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_EntropyOnly];
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanReachesEnd]  = (0u != n && windowCount == n) ? 1u : 0u;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRaw]         = takenRaw;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRle]         = takenRle;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanCmp]         = takenCmp;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRawBytes]    = bytesRaw;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRleBytes]    = bytesRle;
+        srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanValid]       = 1u;
+    }
+}
+
+/**
+ *  Planning dispatch: takes the count pass's plan of the last frame when no block slot cap closes the window
+ *  earlier. The plan's window was chosen with unlimited slots; the caps change it only if one of the window's
+ *  blocks would have found its type's slots full -- the k-th RAW (RLE) block of the window when k >= the cap, the
+ *  k-th compressed one when (entropy-only blocks, all before the window) + k >= the cap. Returns 0, leaving
+ *  everything untouched, when there is no plan or a cap would have closed the window.
+ */
+static inline uint32_t zstdgpu_ParseFrames_ApplyPlannedLastFrame(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseFrames_SRT) srt, uint32_t frameIdx)
+{
+    // Everything is read up front, before any store to the same buffers, so that the loads issue together.
+    const uint32_t planValid   = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanValid];
+    const uint32_t windowStart = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanWindowStart];
+    const uint32_t windowCount = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanWindowCount];
+    const uint32_t entropyOnly = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanEntropyOnly];
+    const uint32_t reachesEnd  = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanReachesEnd];
+    const uint32_t takenRaw    = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRaw];
+    const uint32_t takenRle    = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRle];
+    const uint32_t takenCmp    = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanCmp];
+    const uint32_t bytesRaw    = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRawBytes];
+    const uint32_t bytesRle    = srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_PlanRleBytes];
+
+    const uint32_t usedRaw = srt.inoutCounters[0].Blocks_RAW;
+    const uint32_t usedRle = srt.inoutCounters[0].Blocks_RLE;
+    const uint32_t usedCmp = srt.inoutCounters[0].Blocks_CMP;
+    const uint32_t capRaw = srt.blockSlotCap > usedRaw ? srt.blockSlotCap - usedRaw : 0u;
+    const uint32_t capRle = srt.blockSlotCap > usedRle ? srt.blockSlotCap - usedRle : 0u;
+    const uint32_t capCmp = srt.blockSlotCap > usedCmp ? srt.blockSlotCap - usedCmp : 0u;
+    // Non-short-circuit, so that the loads above are not split across branches.
+    const uint32_t fits = (1u == planValid ? 1u : 0u)
+                        & (takenRaw <= capRaw ? 1u : 0u)
+                        & (takenRle <= capRle ? 1u : 0u)
+                        & ((0u == takenCmp || entropyOnly + takenCmp <= capCmp) ? 1u : 0u);
+    if (0u == fits)
+        return 0u;
+
+    const uint32_t cmpBlocks = takenCmp + entropyOnly;
+    srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_WindowStart]      = windowStart;
+    srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_WindowCount]      = windowCount;
+    srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_EntropyOnlyCount] = entropyOnly;
+    srt.inoutPartialDecodeState[kzstdgpu_PartialDecode_WindowReachesEnd] = reachesEnd;
+
+    srt.inoutPerFrameBlockCountRAW[frameIdx] = takenRaw;
+    srt.inoutPerFrameBlockCountRLE[frameIdx] = takenRle;
+    srt.inoutPerFrameBlockCountCMP[frameIdx] = cmpBlocks;
+    srt.inoutPerFrameBlockCountAll[frameIdx] = takenRaw + takenRle + cmpBlocks;
+
+    InterlockedAdd(srt.inoutCounters[0].Blocks_RAW, takenRaw);
+    InterlockedAdd(srt.inoutCounters[0].Blocks_RLE, takenRle);
+    InterlockedAdd(srt.inoutCounters[0].Blocks_CMP, cmpBlocks);
+    InterlockedAdd(srt.inoutCounters[0].BlocksBytes_RAW, bytesRaw);
+    InterlockedAdd(srt.inoutCounters[0].BlocksBytes_RLE, bytesRle);
+    return 1u;
+}
+#endif
+
 static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseFrames_SRT) srt, uint32_t threadId)
 {
     const uint32_t partialFlags = srt.partialFlags;
     const uint32_t planLastFrame = (0 != (partialFlags & kzstdgpu_PartialDecodeFlag_PlanLastFrame)) ? 1u : 0u;
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+    // The count pass of a partial decode also plans the last frame (see `zstdgpu_ParseFrames_PlanLastFrameInGroup`).
+    const uint32_t planInCount = (srt.countBlocksOnly > 0 && 0 == planLastFrame && 0 != (partialFlags & kzstdgpu_PartialDecodeFlag_LastFramePartial)) ? 1u : 0u;
+#endif
 
     // The planning dispatch chooses the last frame's window alone, on one thread, after the count pass
     // has counted every other frame (see `zstdgpu_SetupPartialDecode`).
@@ -786,10 +953,20 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
         if (0 != threadId || 0 == srt.frameCount)
             return;
         frameIdx = srt.frameCount - 1u;
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+        if (0 != (partialFlags & kzstdgpu_PartialDecodeFlag_LastFramePartial) && 0 != zstdgpu_ParseFrames_ApplyPlannedLastFrame(srt, frameIdx))
+            return;
+#endif
     }
 
     if (frameIdx < srt.frameCount)
     {
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+        if (0 != planInCount && frameIdx + 1u == srt.frameCount)
+        {
+            ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_Valid] = 0u;
+        }
+#endif
         // Caller buffers (input refs, frame status) hold the whole batch; this dispatch's frames start at `frameBase`.
         const uint32_t callerFrameIdx = srt.frameBase + frameIdx;
 
@@ -848,6 +1025,7 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
 
             uint32_t needBytes = ~0u;
             uint32_t capRaw = ~0u, capRle = ~0u, capCmp = ~0u;
+            uint32_t recordWindow = 0;
             if (0 != isLastPartial)
             {
                 if (0 != planLastFrame)
@@ -862,7 +1040,15 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
                 }
                 else if (srt.countBlocksOnly > 0)
                 {
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+                    // Walk the planned window's candidates (never closed here: `needBytes` and the caps stay
+                    // unlimited) and record them; the frame's blocks are still left out of the counts below.
+                    recordWindow = 1u;
+                    ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_NeedBytes] = (srt.lastFrameLimit > cursorStart) ? srt.lastFrameLimit - cursorStart : 0u;
+                    ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_WindowStart] = frameBlockStart;
+#else
                     frameBlockStart = kzstdgpu_BlockWindowSkipFrame;
+#endif
                 }
                 else if (kzstdgpu_BlockWindowSkipFrame != frameBlockStart)
                 {
@@ -910,10 +1096,28 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
                 def0, def1, def2, def3,
                 needBytes,
                 capRaw, capRle, capCmp,
+                recordWindow,
                 windowCount,
                 entropyOnlyCount,
                 windowReachesEnd
             );
+
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+            if (0 != recordWindow)
+            {
+                // With unlimited `needBytes` and caps, the window took every candidate.
+                ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_Count] = windowCount;
+                ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_EntropyOnly] = entropyOnlyCount;
+                ZSTDGPU_PARSE_FRAMES_PLAN_LDS[kzstdgpu_PlanLds_Valid] = 1u;
+
+                // As when the count pass skipped the frame: its blocks are added by the planning dispatch.
+                frameInfo.rawBlockStart = 0;
+                frameInfo.rleBlockStart = 0;
+                frameInfo.cmpBlockStart = 0;
+                frameInfo.rawBlockBytesStart = 0;
+                frameInfo.rleBlockBytesStart = 0;
+            }
+#endif
 
             if (0 != planLastFrame)
             {
@@ -1032,6 +1236,17 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
             }
         }
     }
+
+#ifdef ZSTDGPU_PARSE_FRAMES_PLAN_LDS
+    if (0 != planInCount)
+    {
+        GroupMemoryBarrierWithGroupSync();
+        if (0 != srt.frameCount && threadId / kzstdgpu_TgSizeX_ParseCompressedBlocks == (srt.frameCount - 1u) / kzstdgpu_TgSizeX_ParseCompressedBlocks)
+        {
+            zstdgpu_ParseFrames_PlanLastFrameInGroup(srt);
+        }
+    }
+#endif
 }
 
 static void zstdgpu_ShaderEntry_InitResources(ZSTDGPU_PARAM_INOUT(zstdgpu_InitResources_SRT) srt, uint32_t threadId)

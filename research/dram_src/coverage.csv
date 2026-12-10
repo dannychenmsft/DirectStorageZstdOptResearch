@@ -63,3 +63,4 @@ exp-1-seqflushpair-v1,instr,"sequences-arena (DecompressSequences_MultiStream_4_
 exp-2-arena8-v1,dispatch-shape,decompress-sequences,ACCEPT,16.479
 exp-4-exseq-group-v1,alu,execute-sequences,REJECT,-1.436
 exp-4-exseq-group-v1,alu,execute-sequences,ACCEPT,-0.485
+exp-1-seqheadlight-v1,occupancy,"decompress-sequences (FSE arena LdsOutCache kernel, MS_8_LdsOutCache_64 and all LdsOutCache variants)",REJECT,-7.628

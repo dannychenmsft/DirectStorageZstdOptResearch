@@ -1587,3 +1587,21 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 | 2.0 | 2.0 | -0.60% | 0.52% | -1.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.96% | 0.84% | -1.2 |
 | VRAM Session | 178.8 | 168.8 | +5.89% | 0.26% | 21.1 |
+
+## exp-1-seqheadlight-v1 — exp-1-seqheadlight-v1: deal sequence streams to wave slots by length (headlight), longest stream heads each wave with the shortest companions  [REJECT]
+
+- time 2026-12-09T23:11:07, explorer `exp-1`, class `occupancy`, stage `decompress-sequences (FSE arena LdsOutCache kernel, MS_8_LdsOutCache_64 and all LdsOutCache variants)`, on best `36c49be`
+- hypothesis: At b128 the arena kernel runs ~294 streams in ~37 waves (8 streams/wave on MS_8_64), all resident at once, so the batch lasts as long as the slowest wave. A wave steps its streams in lockstep and each step waits for the slowest lane (the reason arena8 won +16%), so a long stream surrounded by other long streams is the critical path. Streams are assigned in compressed-block order, so long blocks cluster (neighbouring blocks of the same frame). Fit on rep_list: Sequences time ~= 333 ns x sum over batches of the longest stream + 1.1 ms/batch, i.e. it is set by the critical wave.
+- verdict: **REJECT** — UPLOAD source passes -7.63% Z -12.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -5.93%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 170.7 | 181.4 | -5.93% | 0.54% | -11.7 |
+| UPLOAD Stage 2 | 167.7 | 178.4 | -6.02% | 0.55% | -11.6 |
+| UPLOAD Source passes | 125.9 | 136.3 | -7.63% | 0.64% | -12.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 106.3 | 116.5 | -8.79% | 0.69% | -14.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 44.8 | 45.2 | -0.82% | 0.33% | -2.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.3 | +0.03% | 0.21% | 0.2 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.17% | 0.54% | -0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.05% | 0.72% | -0.1 |
+| VRAM Session | 167.1 | 177.7 | -5.97% | 0.73% | -8.7 |

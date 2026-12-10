@@ -1703,3 +1703,21 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 | UPLOAD Stage 1 | 1.9 | 1.8 | +4.63% | 4.03% | 1.1 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +3.73% | 3.44% | 1.0 |
 | VRAM Session | 117.4 | 108.6 | +8.00% | 1.47% | 5.0 |
+
+## exp-2-arena32-v1 — Session (FSE arena) sequences kernel on AMD: new MultiStream_32_LdsOutCache_64 variant (4 streams/group, 2 per wave64) instead of MultiStream_16_LdsOutCache_64 (8 streams/group)  [ACCEPT]
+
+- time 2026-12-09T23:32:03, explorer `exp-2`, class `dispatch-shape`, stage `decompress-sequences`, on best `2b350b5`
+- hypothesis: arena8 (32->16 streams/group) and arena16 (16->8) each won at b32, b128, b512 and lat_list. The lever is the per-wave lockstep: each decode step waits for the slowest of the wave's streams' table and window loads, and each 64-sequence phase flushes every stream of the wave. Since then seqcachexor and seqelem cut the step's ALU and its dependent baseline lookups. The step is now even more latency-bound, so the coupling share should be larger. Halving again (4 -> 2 decoding lanes per wave64) halves the coupling and the flush iterations. It also spreads b128 over 74 groups instead of 37 (2.3 per WGP).
+- verdict: **ACCEPT** — UPLOAD source passes +10.62% Z 9.6 (session +7.07%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 110.4 | 103.1 | +7.07% | 1.06% | 6.2 |
+| UPLOAD Stage 2 | 107.7 | 100.5 | +7.24% | 1.01% | 6.7 |
+| UPLOAD Source passes | 76.5 | 69.2 | +10.62% | 1.00% | 9.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 58.4 | 50.9 | +14.55% | 0.80% | 15.8 |
+| UPLOAD Stage 2 :: ExecuteSequences | 33.9 | 33.9 | -0.18% | 1.22% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.2 | 13.3 | -0.36% | 0.95% | -0.4 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -0.98% | 4.05% | -0.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -0.58% | 3.53% | -0.2 |
+| VRAM Session | 107.5 | 102.3 | +5.04% | 1.77% | 2.7 |

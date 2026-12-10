@@ -1,13 +1,15 @@
 {
- "iterations": 70,
- "accepts": 24,
+ "iterations": 71,
+ "accepts": 25,
  "last": {
-  "id": "exp-3-seqelem-v1",
+  "id": "exp-2-arena32-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 10.447,
-  "upload_z": 7.27,
-  "time": "2026-12-09T23:27:55"
+  "upload_speedup_pct": 10.62,
+  "upload_z": 9.61,
+  "time": "2026-12-09T23:32:03"
  },
- "best_commit": "1521c4a",
- "queue": []
+ "best_commit": "2989cbf",
+ "queue": [
+  "exp-4-exseq-meta-v1"
+ ]
 }

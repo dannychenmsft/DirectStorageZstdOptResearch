@@ -5466,8 +5466,10 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             // Each step decodes a sequence, but resolves the repeat offset of and caches the one the previous step decoded
             // (the last one of the phase after the loop), in a block of its own between the step's table and window loads
             // and their first use: that work then runs while the loads are in flight, off the serial path from one step's
-            // loads to the next.
-            uint32_t pendLLen = 0u, pendOffs = 0u, pendMLen = 0u;
+            // loads to the next. The first step of a phase, with no sequence pending, resolves and caches one that leaves the
+            // repeat offsets and `totalMLen` as they are (repeat offset 1 after literals), in the cache's last slot, which the
+            // phase's last sequence overwrites or the flush never reads, so the step needs no branch.
+            uint32_t pendLLen = 1u, pendOffs = 1u, pendMLen = 0u;
 
             // Decode phase: each active thread decodes up to cacheDwordsPerStream sequences into its LDS cache
 #if kzstdgpu_DecompressSequences_LdsDecode
@@ -5493,12 +5495,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const uint32_t tableElemOffs = ZSTDGPU_SEQ_TABLE_LOAD(stateOffs);
                 const uint32_t tableElemMLen = ZSTDGPU_SEQ_TABLE_LOAD(stateMLen);
 
-                ZSTDGPU_BRANCH if (seqIdxInBatch != 0u)
                 {
                     pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, pendOffs, pendLLen);
                     totalMLen += pendMLen;
 
-                    const uint32_t pendIdxInCache = storeCacheThreadOffset + ((seqIdxInBatch - 1u) ^ storeCacheSwizzle);
+                    const uint32_t pendIdxInCache = storeCacheThreadOffset + (zstdgpu_MinU32(seqIdxInBatch - 1u, cacheDwordsPerStream - 1u) ^ storeCacheSwizzle);
                     zstdgpu_LdsStoreU32(GS_LLenCache + pendIdxInCache, pendLLen);
                     zstdgpu_LdsStoreU32(GS_MLenCache + pendIdxInCache, pendMLen);
                     zstdgpu_LdsStoreU32(GS_OffsCache + pendIdxInCache, pendOffs);

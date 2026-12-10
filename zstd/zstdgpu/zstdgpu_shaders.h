@@ -5859,11 +5859,20 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
 
             uint32_t k = 0;
             uint32_t gs = 0; // batch-relative output start of sequence k
-            ZSTDGPU_LOOP while (k < batchCnt)
+
+            // Software pipeline: a group's loads are issued, then the next group's metadata (ALU, DPP, LDS permutes; no
+            // memory) is computed while they are in flight, then the group is stored. The next group's loads are issued only
+            // after that store, since its match sources may lie in this group.
+            uint32_t pendStart  = 0; // batch-relative output start of the group whose loads are in flight
+            uint32_t pendLen    = 0; // its byte count (0: none)
+            uint32_t pendLitEnd = 0; // per lane: output position where the owning sequence's literals end
+            uint32_t pendLit    = 0;
+            uint32_t pendMatch  = 0;
+            ZSTDGPU_LOOP for (;;)
             {
                 // Greedily fuse sequences k..j-1 into one wave-cooperative store: the group spans at most 'groupMax' bytes, and
                 // every match source precedes the group start (offs >= end relative to the group start), so all source bytes
-                // were stored by earlier groups and the group needs a single load round trip.
+                // were stored by earlier groups and the group needs a single load round trip. 'j == k' once k >= batchCnt.
                 const uint32_t rel = end - gs;
                 const bool fits = laneIdx < batchCnt && rel <= groupMax && offs >= rel && dstBase + end <= dstEnd;
                 const uint32_t4 nf = WaveActiveBallot(laneIdx >= k && !fits);
@@ -5873,43 +5882,64 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                                  : (0u != nf.w) ? 96u + zstdgpu_FindFirstBitLoU32(nf.w)
                                  : laneCnt;
 
-                // A single fitting sequence takes the existing single-sequence fast path below.
-                ZSTDGPU_BRANCH if (j > k + 1u)
+                uint32_t groupLen = 0;
+                uint32_t ownLitStoreEnd = 0;
+                uint32_t ownLitDelta = 0;
+                uint32_t ownOffs = 0;
+                ZSTDGPU_BRANCH if (j > k)
                 {
-                    const uint32_t groupLen = WaveReadLaneAt(end, j - 1u) - gs;
+                    groupLen = WaveReadLaneAt(end, j - 1u) - gs;
 
                     // Bit mask of group sequence starts (relative to the group start); a byte's owning sequence is k - 1 plus
                     // the number of starts at or below it. The owner's values are read with all lanes active.
-                    const bool inGroup = laneIdx >= k && laneIdx < j;
-                    const uint32_t pos = start - gs;
-                    const uint32_t startsLo = WaveActiveBitOr((inGroup && pos < 32u) ? (1u << (pos & 31u)) : 0u);
+                    uint32_t startsLo = 1u;
                     uint32_t startsHi = 0u;
-                    ZSTDGPU_BRANCH if (groupLen > 32u)
+                    ZSTDGPU_BRANCH if (j > k + 1u)
                     {
-                        startsHi = WaveActiveBitOr((inGroup && pos >= 32u) ? (1u << (pos & 31u)) : 0u);
+                        const bool inGroup = laneIdx >= k && laneIdx < j;
+                        const uint32_t pos = start - gs;
+                        startsLo = WaveActiveBitOr((inGroup && pos < 32u) ? (1u << (pos & 31u)) : 0u);
+                        ZSTDGPU_BRANCH if (groupLen > 32u)
+                        {
+                            startsHi = WaveActiveBitOr((inGroup && pos >= 32u) ? (1u << (pos & 31u)) : 0u);
+                        }
                     }
                     const uint32_t ownerRank = (laneBit < 32u) ? zstdgpu_CountBitsU32(startsLo & laneLE)
                                                                : zstdgpu_CountBitsU32(startsLo) + zstdgpu_CountBitsU32(startsHi & laneLE);
                     const uint32_t owner = k - 1u + ownerRank;
-                    const uint32_t ownLitStoreEnd = WaveReadLaneAt(litStoreEnd, owner);
-                    const uint32_t ownLitDelta    = WaveReadLaneAt(litDelta, owner);
-                    const uint32_t ownOffs        = WaveReadLaneAt(offs, owner);
+                    ownLitStoreEnd = WaveReadLaneAt(litStoreEnd, owner);
+                    ownLitDelta    = WaveReadLaneAt(litDelta, owner);
+                    ownOffs        = WaveReadLaneAt(offs, owner);
+                }
 
-                    ZSTDGPU_BRANCH if (laneIdx < groupLen)
-                    {
-                        // Load both literal and match values, then select, as the pair/single fused paths do.
-                        const uint32_t p = gs + laneIdx;
-                        const uint32_t litVal   = litBuf[litBase + p + ownLitDelta];
-                        const uint32_t matchVal = srt.inoutUnCompressedFramesData[dstBase + p - ownOffs];
-                        const uint32_t value    = (p < ownLitStoreEnd) ? litVal : matchVal;
-                        zstdgpu_TypedStoreU8(srt.inoutUnCompressedFramesData, dstBase + p, value);
-                    }
+                // Store the previous group: select between the literal and match values, as the single fused path does.
+                ZSTDGPU_BRANCH if (laneIdx < pendLen)
+                {
+                    const uint32_t p = pendStart + laneIdx;
+                    zstdgpu_TypedStoreU8(srt.inoutUnCompressedFramesData, dstBase + p, (p < pendLitEnd) ? pendLit : pendMatch);
+                }
+                pendLen = 0;
+
+                ZSTDGPU_BRANCH if (k >= batchCnt)
+                {
+                    break;
+                }
+
+                ZSTDGPU_BRANCH if (j > k)
+                {
+                    // All lanes load; lanes at or past 'groupLen' discard their values (out-of-range typed loads return 0).
+                    const uint32_t p = gs + laneIdx;
+                    pendLit    = litBuf[litBase + p + ownLitDelta];
+                    pendMatch  = srt.inoutUnCompressedFramesData[dstBase + p - ownOffs];
+                    pendLitEnd = ownLitStoreEnd;
+                    pendStart  = gs;
+                    pendLen    = groupLen;
                     gs += groupLen;
                     k = j;
                 }
                 else
                 {
-                    // Sequence k is alone or cannot be fused (long, overlapping match, or past 'dstEnd'): copy it on its own.
+                    // Sequence k cannot be fused (long, overlapping match, or past 'dstEnd'): copy it on its own.
                     zstdgpu_Sequence seq;
                     seq.llen = WaveReadLaneAt(llen, k);
                     seq.mlen = WaveReadLaneAt(mlen, k);
@@ -5921,7 +5951,6 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                     k += 1u;
                 }
             }
-
             dstOfs = dstBase + gs;
             litOfs = litBase + WaveReadLaneAt(litX + llen, batchCnt - 1u);
 

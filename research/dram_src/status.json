@@ -1,15 +1,13 @@
 {
- "iterations": 122,
+ "iterations": 123,
  "accepts": 37,
  "last": {
-  "id": "exp-3-lit-entrysum-v1",
+  "id": "exp-1-seqstageskip-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.498,
-  "upload_z": -0.37,
-  "time": "2026-12-10T04:51:00"
+  "upload_speedup_pct": 0.214,
+  "upload_z": 0.15,
+  "time": "2026-12-10T04:54:13"
  },
- "best_commit": "dd96145",
- "queue": [
-  "exp-1-seqstageskip-v1"
- ]
+ "best_commit": "edb2640",
+ "queue": []
 }

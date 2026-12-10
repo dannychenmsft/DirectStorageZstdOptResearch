@@ -2688,3 +2688,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -1.62% | 4.16% | -0.4 |
 | VRAM Session | 55.3 | 56.7 | -2.50% | 1.84% | -1.4 |
 - **lit-entrysum-v1 ACCEPT-OVERRIDE (code 60ad62f).** The Literals interior loop adds whole table entries (symbol<<8|bitcnt) with v_add3 (the low byte stays exact, at most 107) and packs symbols with v_perm. Loop 73 -> 63 instructions, 38 VGPRs, chains unchanged. The eval read 1.011 / 1.023 while the unchanged ES drifted +2-3% (run drift). 6-session confirmation: span 0.972 / 0.978, session 0.974 / 0.984. Kept as an instruction cut that is faster in the confirmation. New best.
+
+## exp-1-seqstageskip-v1 — Sequences: 4x LDS stage, reloaded only when the next phase could read past its bottom  [REJECT]
+
+- time 2026-12-10T04:54:13, explorer `exp-1`, class `latency`, stage `DecompressSequences (LdsOutCache_128, LdsDecode wave64)`, on best `edb2640`
+- hypothesis: Every 128-sequence phase ends with a stage reload whose round trip is fully exposed: the ISA waits s_wait_loadcnt 0x1 right after the stage global_loads (phi v_swap copies), before the flush. The stage only needs reloading when fewer bits than a phase can read (86 per sequence) are left in it. A 4x stage (512 dw/stream, was 3x=384) holds ~16288 bits after a reload vs the 11008-bit worst-case phase, so streams of ~20-21 bits/seq reload every 2-3 phases instead of every phase, removing 1/2-2/3 of the exposed global round trips on the critical (longest) stream.
+- verdict: **REJECT** — UPLOAD source passes +0.21% Z 0.2 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.13%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 56.9 | 56.9 | -0.13% | 1.48% | -0.1 |
+| UPLOAD Stage 2 | 54.3 | 54.3 | -0.20% | 1.43% | -0.1 |
+| UPLOAD Source passes | 32.3 | 32.2 | +0.21% | 1.41% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.7 | 27.7 | +0.02% | 1.26% | 0.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 24.5 | 24.6 | -0.59% | 1.62% | -0.4 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +1.06% | 2.74% | 0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.88% | 2.30% | 0.4 |
+| VRAM Session | 54.2 | 54.2 | -0.05% | 0.80% | -0.1 |
+- seqstageskip-v1 note: the 4x LDS stage reloads only when lane 0's remaining bits are below one phase's maximum (99 -> 102 instructions, VGPRs 56 -> 58, LDS +1 KB). Seq span UPLOAD 0.972 then 1.027 (extension), VRAM 0.994; session 0.971 / 1.032 / 1.001 -> REJECT (neutral, adds instructions and resources). The end-of-phase stage reload round trip is not the span limiter.

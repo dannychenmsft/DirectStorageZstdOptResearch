@@ -121,3 +121,4 @@ exp-1-seqbitcnt-v1,dep-chain,Decompress Sequences (_64_LdsOutCache_128 LdsDecode
 exp-3-lit-wincarry-v1,dep-chain,Decompress Literals (Lit+Seq span; Literals interior 4-decode loop),REJECT,-7.997
 exp-4-exseq-warmwave-v1,warm,ExecuteSequences,REJECT,0.935
 exp-3-lit-entrysum-v1,instr-reduction,Decompress Literals (Lit+Seq span; Literals interior 4-decode loop),REJECT,-1.498
+exp-1-seqstageskip-v1,latency,"DecompressSequences (LdsOutCache_128, LdsDecode wave64)",REJECT,0.214

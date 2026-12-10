@@ -21,6 +21,7 @@ foreach ($c in $cases) {
     $log = Join-Path $tmp "$($c.name).log"
     $all = @($c.args) + @('--chk-gpu', '--no-stable-pwr', '--run-cnt', '1')
     $p = Start-Process -FilePath $Exe -ArgumentList $all -WorkingDirectory $tmp -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $p.Handle
     if (-not $p.WaitForExit($TimeoutSec * 1000)) { Stop-Process -Id $p.Id -Force; Write-Host "GATE FAIL $($c.name): timeout (hang?)"; $fail++; continue }
     $txt = (Get-Content $log -Raw) + (Get-Content "$log.err" -Raw)
     $ok = ($p.ExitCode -eq 0) -and ($txt -match 'Finished\.') -and ($txt -notmatch '\[FAIL\]|ASSERT|Assert|failed validation|DEVICE_REMOVED|TDR')

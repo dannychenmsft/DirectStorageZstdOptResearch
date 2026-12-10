@@ -54,7 +54,7 @@ def wait_quiet(limit=30.0, tries=20):
 
 
 def revert():
-    git('checkout', '--', 'zstd/zstdgpu')
+    git('checkout', 'HEAD', '--', 'zstd/zstdgpu')
     git('clean', '-fdq', 'zstd/zstdgpu')
 
 
@@ -172,7 +172,7 @@ def main():
     cand = os.path.join(BIN, f'cand_{args.id}.exe')
     shutil.copyfile(os.path.join(REPO, 'zstd', 'x64', 'Release', 'zstdgpu_demo.exe'), cand)
     print('gate...', flush=True)
-    g = sh(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HERE, 'gate.ps1'), '-Exe', cand])
+    g = sh(['pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', os.path.join(HERE, 'gate.ps1'), '-Exe', cand])
     print(g.stdout, flush=True)
     if g.returncode != 0:
         res['gate'] = 'FAIL'

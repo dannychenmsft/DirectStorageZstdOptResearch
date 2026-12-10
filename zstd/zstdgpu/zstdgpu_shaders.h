@@ -350,8 +350,8 @@ static inline void zstdgpu_ParseFrameHeader(ZSTDGPU_PARAM_INOUT(uint64_t) window
         // dictionary required to properly decode the frame. Note that this
         // field is optional. When it's not present, it's up to the caller to
         // make sure it uses the correct dictionary. Format is little-endian."
-        const uint32_t byteCount[] = { 0u, 1u, 2u, 4u };
-        const uint32_t bitCount = byteCount[dictionaryIdFlag] * 8u;
+        // Field sizes { 0, 1, 2, 4 } bytes, computed rather than looked up: a table lookup is a dependent memory fetch.
+        const uint32_t bitCount = ((1u << dictionaryIdFlag) >> 1u) * 8u;
 
         dictionary = zstdgpu_Forward_BitBuffer_Get(bits, bitCount);
 
@@ -369,8 +369,8 @@ static inline void zstdgpu_ParseFrameHeader(ZSTDGPU_PARAM_INOUT(uint64_t) window
         //
         // if frame_content_size_flag == 0 but single_segment_flag is set, we
         // still have a 1 byte field
-        const uint32_t byteCount[] = { 1u, 2u, 4u, 8u };
-        const uint32_t bitCount = byteCount[frameContentSizeFlag] * 8u;
+        // Field sizes { 1, 2, 4, 8 } bytes, computed rather than looked up: a table lookup is a dependent memory fetch.
+        const uint32_t bitCount = 8u << frameContentSizeFlag;
 
         if (bitCount == 64)
         {
@@ -512,6 +512,17 @@ static inline uint32_t zstdgpu_CompressedBlockLowerBound(ZSTDGPU_RO_BUFFER(uint3
     return regenSize + 3u * seqCount;
 }
 
+// The stream bits at byte `pos` from the two dwords at `pos >> 2` (fetched clamped to the buffer). Dwords past
+// the buffer read as 0, as an out-of-bounds read of the buffer view does. Applied where the bits are consumed
+// rather than where the dwords are fetched, so the fetch is not waited on early.
+static inline uint64_t zstdgpu_ParseFrame_StreamBits(uint32_t lo, uint32_t hi, uint32_t pos, uint32_t dwordCount)
+{
+    const uint32_t dw = pos >> 2u;
+    const uint64_t lo64 = (dw < dwordCount) ? (uint64_t)lo : 0u;
+    const uint64_t hi64 = (dw + 1u < dwordCount) ? (uint64_t)hi : 0u;
+    return ((hi64 << 32u) | lo64) >> ((pos & 3u) << 3u);
+}
+
 static inline uint32_t zstdgpu_IsTableDefiningOrdinal(uint32_t ordinal, uint32_t def0, uint32_t def1, uint32_t def2, uint32_t def3)
 {
     return (ordinal == def0 || ordinal == def1 || ordinal == def2 || ordinal == def3) ? 1u : 0u;
@@ -587,6 +598,21 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
     uint32_t takenRaw = 0;
     uint32_t takenRle = 0;
     uint32_t takenCmp = 0;
+
+    /*
+     *  The block walk is a serial chain: the next header's position is known only once this header
+     *  is decoded. Reading it through `bits` costs up to two dependent fetches per block (the `Skip`
+     *  dword, then a `Refill` dword when the 3-byte header straddles a dword), each waited at once.
+     *  Instead, the two dwords holding the next header (and the RLE byte that follows it) are fetched
+     *  together as soon as this header is decoded, and consumed only at the top of the next
+     *  iteration, so a single fetch per block overlaps the per-block bookkeeping below. Dwords past
+     *  the buffer read as 0, as an out-of-bounds read of the buffer view does.
+     */
+    const uint32_t srcDwordCount = bits.bytesz >> 2u;
+    const uint32_t srcDwordLast = srcDwordCount - 1u;
+    uint32_t hdrPos = zstdgpu_Forward_BitBuffer_GetByteOffset(bits);
+    uint32_t hdrLo = bits.buffer[zstdgpu_MinU32(hdrPos >> 2u, srcDwordLast)];
+    uint32_t hdrHi = bits.buffer[zstdgpu_MinU32((hdrPos >> 2u) + 1u, srcDwordLast)];
     do
     {
         // "Last_Block
@@ -598,26 +624,25 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
         //
         // The next 2 bits represent the Block_Type, while the remaining 21 bits
         // represent the Block_Size. Format is little-endian."
-        zstdgpu_Forward_BitBuffer_Refill(bits, 1 + 2 + 21);
+        ZSTDGPU_ASSERT_MSG(((hdrPos + 2u) >> 2u) < srcDwordCount, "Block header at byte %u past the %u-byte buffer", hdrPos, bits.bytesz);
+        const uint32_t hdr = (uint32_t)zstdgpu_ParseFrame_StreamBits(hdrLo, hdrHi, hdrPos, srcDwordCount);
 
-        lastBlock = zstdgpu_Forward_BitBuffer_GetNoRefill(bits, 1);
-        const uint32_t blockType = zstdgpu_Forward_BitBuffer_GetNoRefill(bits, 2);
-        const uint32_t blockSize = zstdgpu_Forward_BitBuffer_GetNoRefill(bits, 21);
+        lastBlock = hdr & 1u;
+        const uint32_t blockType = (hdr >> 1u) & 3u;
+        const uint32_t blockSize = (hdr >> 3u) & 0x1fffffu;
 
         const bool isRaw = 0 == blockType;
         const bool isRle = 1 == blockType;
         const bool isCmp = 2 == blockType;
 
-        uint32_t blockOffs = 0;
-        if (isRle)
-        {
-            blockOffs = zstdgpu_Forward_BitBuffer_Get(bits, 8);
-        }
-        else
-        {
-            blockOffs = zstdgpu_Forward_BitBuffer_GetByteOffset(bits);
-            zstdgpu_Forward_BitBuffer_Skip(bits, blockSize);
-        }
+        // An RLE block's content is the single byte after its header; any other block's content
+        // starts right after the header.
+        const uint32_t blockOffs = isRle ? (hdr >> 24u) : hdrPos + 3u;
+        ZSTDGPU_ASSERT(!isRle || ((hdrPos + 3u) >> 2u) < srcDwordCount);
+        ZSTDGPU_ASSERT(isRle || bits.datasz >= hdrPos + 3u + blockSize);
+        hdrPos += 3u + (isRle ? 1u : blockSize);
+        hdrLo = bits.buffer[zstdgpu_MinU32(hdrPos >> 2u, srcDwordLast)];
+        hdrHi = bits.buffer[zstdgpu_MinU32((hdrPos >> 2u) + 1u, srcDwordLast)];
 
         /*
          *  A block outside the window is parsed (its boundary is needed to reach the next one) but
@@ -733,6 +758,11 @@ static inline uint32_t zstdgpu_ShaderEntry_ParseFrame(ZSTDGPU_PARAM_INOUT(zstdgp
         outFrameInfo.rleBlockBytesStart += (isRle && 0 != inWindow) ? blockSize : 0;
     }
     while (0 == lastBlock);
+
+    // Resume `bits` at the end of the last block (the walk above read the stream directly).
+    bits.bitbuf = zstdgpu_ParseFrame_StreamBits(hdrLo, hdrHi, hdrPos, srcDwordCount);
+    bits.bitcnt = 64u - ((hdrPos & 3u) << 3u);
+    bits.offset = (hdrPos >> 2u) + 2u;
 
     if (statusFlag & kzstdgpu_FrameStatusFlag_ChecksumBitSet)
     {

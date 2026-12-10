@@ -2724,3 +2724,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.23% | 2.03% | -1.6 |
 | VRAM Session | 59.1 | 58.9 | +0.16% | 1.88% | 0.1 |
 - **seqmasklut-v1 ACCEPT-OVERRIDE (code c22d130).** The three repeat-offset masks come from one packed constant 0x0343d3f4, shifted by min(2*offset+(llen!=0),9), one bit per mask. That removes a subtract+ashr per mask after the offset adjust; still 99 instructions, -1 VALU, 56 VGPRs. In-order model 132 -> 125 cycles. The eval Seq read 1.022 UPLOAD (the unchanged ES drifted +4%) / 0.989 VRAM. 6-session: Seq 0.961 / 0.961, session 0.979 / 0.976, ES 0.995. New best. The in-order dependency-stall model is now predictive.
+
+## exp-3-lit-unroll4-v1 — Literals interior dword loop unrolled x4 (+ single-dword remainder loop); loop test and warm-cursor ds_min paid once per 16 decodes  [REJECT]
+
+- time 2026-12-10T05:18:06, explorer `exp-3`, class `instr-reduction`, stage `Stage 2 Decompress Literals (interior dword loop)`, on best `9ed26ac`
+- hypothesis: Each Literals group has one decode wave64 with only 16 active lanes, about 80 decode waves per b128 batch over 128 SIMDs, so a decode wave is mostly alone on its SIMD and its issued instruction count is its critical path (that is why entrysum 73->63 won). The per-dword loop overhead (v_add, v_cmp, s_and_saveexec, 2x s_wait_alu, s_and_not1, s_cbranch, s_and_b64, v_mov, s_branch) plus the per-dword ds_min cursor publication is about 10 of 63 instructions per dword. Unrolling x4 pays it once per 4 dwords.
+- verdict: **REJECT** — UPLOAD source passes -0.14% Z -0.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.77%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 55.6 | 56.0 | -0.77% | 1.87% | -0.4 |
+| UPLOAD Stage 2 | 53.0 | 53.4 | -0.62% | 1.80% | -0.3 |
+| UPLOAD Source passes | 31.4 | 31.5 | -0.14% | 1.84% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 26.9 | 26.8 | +0.27% | 1.64% | 0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 24.1 | 24.5 | -1.59% | 1.94% | -0.8 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -4.13% | 3.98% | -1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.84% | 3.45% | -1.2 |
+| VRAM Session | 55.1 | 53.7 | +2.53% | 1.50% | 1.6 |
+- **lit-unroll4-v1 ACCEPT-OVERRIDE (code 290b5d0).** The Literals interior loop is unrolled 4 dwords (16 decodes) per iteration with a 0-3 dword tail; the exec test and warm-cursor ds_min run once per 16 decodes. 63 -> 58.5 instructions per dword, waits 8 -> 6.5, VGPRs 38 -> 40. Span 0.997 UPLOAD / 0.967 VRAM; session 1.008 (the unchanged ES drifted +1.6%) / 0.975. Kept as a not-slower instruction cut. New best.

@@ -89,3 +89,4 @@ exp-4-exseq-startbits-v1,alu,execute-sequences,REJECT,-4.174
 exp-3-pcbfsewin-lds-v1,dep-chain,parse-compressed-blocks,REJECT,-2.3
 exp-1-seqlooptrim-v1,instr,"Decompress Sequences (arena _64_LdsOutCache_128, LdsDecode lane-0 loop)",REJECT,0.567
 exp-4-exseq-smalloffs-v1,memory,execute-sequences,ACCEPT,5.386
+exp-2-litwarmbackoff-v1,cross-pass-contention,Stage 2 (overlapped Literals+Sequences span),REJECT,1.688

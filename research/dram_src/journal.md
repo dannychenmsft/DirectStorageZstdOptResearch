@@ -2095,3 +2095,21 @@ ExecuteSequences faster in 4/4 arms (mean -5.8%), session faster in 4/4 (mean -3
 ### exseq-smalloffs-v1: eval ACCEPT -> VETOED by Evaluator
 Gate accepted on UPLOAD source passes +5.39% Z 3.3, but the patch only touches ExecuteSequences, which is excluded from that metric; ExecuteSequences itself: UPLOAD 1.035 / 1.001 (two rounds), VRAM 1.113 (se 6.8%). Source-pass gain is noise in untouched passes. Vetoed; commit 44e8c9a reverted, best.exe restored to roundcopy build.
 GATE NOTE: for a patch whose diff only touches ExecuteSequences, the source-pass metric is not evidence; require ExecuteSequences or session.
+
+## exp-2-litwarmbackoff-v1 — Literals warm wave: sleep on a 16-link dependent LDS chain after an idle poll instead of busy-spinning  [REJECT]
+
+- time 2026-12-10T01:21:53, explorer `exp-2`, class `cross-pass-contention`, stage `Stage 2 (overlapped Literals+Sequences span)`, on best `2661e79`
+- hypothesis: Since litseqoverlap, ~195 Literals warm waves (b128; ~700 at b512) busy-poll their LDS cursor for nearly the whole ~34 ms overlapped span, ~1.5 per SIMD, sharing SIMDs with the Sequences decoders (SALU/VALU serial chains) and the Literals decode waves. The HEAD spin iteration (ISA L39-L46) is ~24 instructions (~6 wave64 VALU = 12 VALU cycles, ~12 SALU exec-mask ops, 1 ds_load + waits) per ~70 cycles: ~17% of the SIMD VALU and ~17% of its SALU issue per spinning wave. Those slots are stolen from latency-bound decoder chains (consistent with ldsdecode giving a small b128 gain and seq-scalar SALU regressing -27%). Making an idle poll sleep removes that contention.
+- verdict: **REJECT** — UPLOAD source passes +1.69% Z 1.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.82%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 69.6 | 68.1 | +1.82% | 1.77% | 1.0 |
+| UPLOAD Stage 2 | 67.2 | 65.6 | +1.82% | 1.75% | 1.0 |
+| UPLOAD Source passes | 41.8 | 40.9 | +1.69% | 1.63% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 35.2 | 34.4 | +1.64% | 1.88% | 0.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.9 | 27.1 | +2.00% | 2.01% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 2.0 | 1.9 | -86.06% | 361.06% | -1.7 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +1.46% | 2.58% | 0.6 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.46% | 2.28% | 0.6 |
+| VRAM Session | 66.2 | 65.8 | +0.62% | 1.06% | 0.6 |

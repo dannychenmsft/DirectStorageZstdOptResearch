@@ -277,8 +277,8 @@
       <!-- Headers the shaders include: a shader is recompiled when any of them is newer than its output, not only when its own .hlsl changes. -->
       <ShaderDependency Include="$(MSBuildThisFileDirectory)zstdgpu_shaders.h;$(MSBuildThisFileDirectory)zstdgpu_structs.h;$(MSBuildThisFileDirectory)zstdgpu_shared_structs.h;$(MSBuildThisFileDirectory)zstdgpu_assert.h;$(MSBuildThisFileDirectory)zstdgpu_lds*.h" />
       <ShaderDependency Include="$(MSBuildThisFileDirectory)srt_headers\*.h;$(MSBuildThisFileDirectory)Shaders\*.hlsli" />
-      <!-- A shader itself, but also included: ZstdGpuPrefixSumInclusive.hlsl #includes it rather than sharing a .hlsli, so a change to it must recompile the inclusive variant too. -->
-      <ShaderDependency Include="$(MSBuildThisFileDirectory)Shaders\ZstdGpuPrefixSum.hlsl" />
+      <!-- Shaders themselves, but also included: ZstdGpuPrefixSumInclusive.hlsl and ZstdGpuParseFramesPlanLastFrame.hlsl #include them rather than sharing a .hlsli, so a change to them must recompile the variants too. -->
+      <ShaderDependency Include="$(MSBuildThisFileDirectory)Shaders\ZstdGpuPrefixSum.hlsl;$(MSBuildThisFileDirectory)Shaders\ZstdGpuParseFrames.hlsl" />
     </ItemGroup>
     <Message Text="%(Shader.FullPath)" />
   </Target>

@@ -1605,3 +1605,22 @@ No regression in any config; VRAM improves similarly. Root cause: at b128 the _4
 | UPLOAD Stage 1 | 2.0 | 2.0 | -0.17% | 0.54% | -0.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.05% | 0.72% | -0.1 |
 | VRAM Session | 167.1 | 177.7 | -5.97% | 0.73% | -8.7 |
+
+## exp-3-seqwindow-v2 — Session arena sequences kernel (now MultiStream_8_LdsOutCache_64, shared entry with _4_32): branch-free 64-bit window bit reader (one window load per sequence, peek/shift for OF/ML/LL extra bits and the 3 state updates) replaces the V0 bit buffer and its 3 refill sites. Rebase of v1 onto arena8 + exseq-group.  [ACCEPT]
+
+- time 2026-12-09T23:13:10, explorer `exp-3`, class `instr-reduction`, stage `decompress-sequences`, on best `dfc077a`
+- hypothesis: The arena kernel (now DecompressSequences_MultiStream_8_LdsOutCache_64, Sequences ~106 ms) decodes one sequence per loop iteration and lane, 8 streams per wave64. Per sequence the wave spends 126 VALU + 37 SALU in the loop (69/26 outside the refill branches + 57/11 inside the 3 exec-masked refill branches, which a wave almost always executes because some decoding lane refills at each site), most of it in the V0 bit buffer: 3 exec-masked refill paths (Offs, MLen+LLen, states), each with the CanRefill/lobitcnt/hadlastrefill/bitcntLast logic, the 64-bit Pop masks, and 2 of the 3 refills issue a dependent source load when they trigger. litwindow-v1 showed that rebuilding the Huffman reader as one window per group of reads cuts ~19% on both sources. Applying the same to the FSE reader: one window per sequence, no per-read refill checks, no dependent source load unless a sequence reads more than 64 bits.
+- verdict: **ACCEPT** — UPLOAD source passes +26.46% Z 72.7 (session +19.47%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 170.9 | 143.1 | +19.47% | 0.25% | 64.9 |
+| UPLOAD Stage 2 | 167.9 | 140.1 | +19.83% | 0.24% | 67.7 |
+| UPLOAD Source passes | 125.8 | 99.5 | +26.46% | 0.29% | 72.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 106.1 | 80.6 | +31.64% | 0.33% | 73.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 45.1 | 43.6 | +3.50% | 0.32% | 10.5 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.4 | 13.3 | +0.34% | 0.13% | 2.6 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | +1.58% | 1.10% | 1.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +1.35% | 1.03% | 1.3 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.0 | 0.3 | +190.14% | 1.16% | 56.4 |
+| VRAM Session | 167.9 | 138.9 | +20.83% | 0.47% | 36.6 |

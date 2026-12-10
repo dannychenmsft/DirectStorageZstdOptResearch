@@ -135,3 +135,4 @@ exp-1-seqrepscan-v1,seq-instr-cut,"DecompressSequences (MultiStream_64_LdsOutCac
 exp-3-lit-penta-v1,instr-reduction,decompress-literals,REJECT,0.207
 exp-4-exseq-cells128-v2,stage,ExecuteSequences,REJECT,-2.115
 exp-3-seqarenaslots-v1,host-scheduling/arena-concurrency,Decompress Sequences (FSE-arena kernel),REJECT,2.489
+exp-4-exseq-batchpf-v1,pipe,ExecuteSequences,REJECT,-3.983

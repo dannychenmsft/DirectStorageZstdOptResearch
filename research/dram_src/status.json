@@ -1,13 +1,16 @@
 {
- "iterations": 136,
+ "iterations": 137,
  "accepts": 39,
  "last": {
-  "id": "exp-3-seqarenaslots-v1",
+  "id": "exp-4-exseq-batchpf-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 2.489,
-  "upload_z": 0.72,
-  "time": "2026-12-10T06:51:32"
+  "upload_speedup_pct": -3.983,
+  "upload_z": -2.8,
+  "time": "2026-12-10T07:11:52"
  },
- "best_commit": "6013073",
- "queue": []
+ "best_commit": "4098e91",
+ "queue": [
+  "exp-1-seqmasktrim-v1",
+  "exp-2-hufw-wave-v1"
+ ]
 }

@@ -2942,3 +2942,22 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | VRAM Session | 79.4 | 63.5 | +21.45% | 8.12% | 2.2 |
 
 - seqarenaslots-v1 confirmation (6 sessions x 3 runs, rep b128; run se 6-8%, noisy): UPLOAD session 0.974, Seq 0.926, ES 1.018; VRAM session 1.021, Seq 0.967, ES 1.090. Across eval and confirmation, Seq is faster in every run (0.93/0.93 UPLOAD, 1.00/0.97 VRAM), but ES is slower in every run (1.02/1.02 UPLOAD, 1.10/1.09 VRAM). Session improves on UPLOAD and regresses on VRAM, so the arms disagree: **REJECT**. Hypothesis: the larger arena (96 -> 256 slots, about +1.6 MB) widens the footprint ES reads, so ES loses cache locality, and the extra resident Seq groups compete with the overlapped ES. Follow-up idea: an intermediate slot count (128-160), or slot reuse that keeps ES reads cache-local.
+
+## exp-4-exseq-batchpf-v1 — ES: issue next-batch record + first-literal-window prefetch in group-loop iteration 2 (removes the per-batch exposed preheader s_wait_loadcnt 0)  [REJECT]
+
+- time 2026-12-10T07:11:52, explorer `exp-4`, class `pipe`, stage `ExecuteSequences`, on best `4098e91`
+- hypothesis: In base, the next batch's n0/n1 record loads and the next first literal window are issued just before the group loop, and the preheader then waits s_wait_loadcnt 0 before group 1 metadata, so each batch pays one fully exposed load round trip before any group load. The base ISA shows this at line ~958 before L45. If the prefetch is issued alongside group 1's loads in iteration 2, it shares that round trip, saving about one round trip per batch.
+- verdict: **REJECT** — UPLOAD source passes -3.98% Z -2.8 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -5.57%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 47.0 | 49.7 | -5.57% | 1.29% | -4.6 |
+| UPLOAD Stage 2 | 44.5 | 47.1 | -5.45% | 1.12% | -5.1 |
+| UPLOAD Source passes | 29.8 | 31.0 | -3.98% | 1.48% | -2.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 25.4 | 26.3 | -3.30% | 1.00% | -3.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 17.2 | 18.7 | -8.22% | 1.08% | -8.3 |
+| UPLOAD Stage 1 | 1.7 | 1.8 | -6.95% | 4.85% | -1.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -5.97% | 3.80% | -1.7 |
+| VRAM Session | 47.7 | 47.2 | +1.06% | 1.44% | 0.7 |
+
+- batchpf-v1 note: the next batch's d0/d1 and first literal window now load during group 1's pass, removing the exposed s_wait_loadcnt 0 before the group loop. ES is slower: 1.090 UPLOAD and 1.027 VRAM; UPLOAD session 1.059 (Z -4.6) -> **REJECT**. Issuing the prefetch inside the group loop appears to delay group 1's own loads (the in-order return queue sits behind the extra requests), or the extra SGPRs/ISA cost more than the round trip they save. Lesson: ES in-wave prefetch loses again; the companion warm wave remains the working pattern.

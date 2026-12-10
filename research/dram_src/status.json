@@ -1,15 +1,13 @@
 {
- "iterations": 95,
+ "iterations": 96,
  "accepts": 35,
  "last": {
-  "id": "exp-1-seqstatechain-v1",
+  "id": "exp-3-lit-prefetch-nobranch-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -13.921,
-  "upload_z": -5.37,
-  "time": "2026-12-10T01:47:55"
+  "upload_speedup_pct": 0.506,
+  "upload_z": 0.38,
+  "time": "2026-12-10T01:50:09"
  },
- "best_commit": "b4edd48",
- "queue": [
-  "exp-3-lit-prefetch-nobranch-v1"
- ]
+ "best_commit": "65e6f3c",
+ "queue": []
 }

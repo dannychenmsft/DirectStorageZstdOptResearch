@@ -2189,3 +2189,24 @@ Kept: span faster in every eval round and both confirm arms. Lesson: removing th
 | UPLOAD Stage 1 | 1.8 | 1.8 | -1.42% | 6.46% | -0.2 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -1.31% | 5.35% | -0.2 |
 | VRAM Session | 62.3 | 67.4 | -7.55% | 1.05% | -7.8 |
+
+## exp-3-lit-prefetch-nobranch-v1 — Literals Huffman reader: branch-free refill prefetch (load data2 every 4-decode group instead of under a ZSTDGPU_BRANCH test)  [REJECT]
+
+- time 2026-12-10T01:50:09, explorer `exp-3`, class `dep-chain`, stage `decompress-literals`, on best `65e6f3c`
+- hypothesis: Applies the seqrarefree lesson (remove branches/syncs from the serial lane chain) to the Literals decode loop. zstdgpu_HuffmanStream_Prefetch wraps the data2 refill load in ZSTDGPU_BRANCH if (bitPos + 4*maxBits >= 64). In the ISA this is, at the head of EVERY interior iteration (and every head/tail byte), v_lshl_add + s_mov exec + v_cmpx + s_cbranch_execz + s_wait_alu depctr_sa_sdst + exec restore: a VALU->exec->SALU->VALU round trip on the critical path before the load can issue and before BeginWindow/first peek proceed, for no data value (the load address does not depend on the test). Loading data2 unconditionally removes the branch; the extra loads (~30-50% more, when the group cannot cross data0) re-read the same U64 the following group loads anyway, so they are cache hits (L0/L2, and the rolling warm waves already pull these lines).
+- verdict: **REJECT** — UPLOAD source passes +0.51% Z 0.4 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.59%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 65.0 | 64.5 | +0.59% | 1.73% | 0.3 |
+| UPLOAD Stage 2 | 62.4 | 61.9 | +0.63% | 1.63% | 0.4 |
+| UPLOAD Source passes | 36.9 | 36.7 | +0.51% | 1.33% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 31.0 | 30.6 | +1.33% | 2.86% | 0.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.1 | 27.8 | +0.67% | 2.30% | 0.3 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | -0.54% | 3.74% | -0.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -0.06% | 2.92% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.2 | 1.4 | -86.18% | 422.26% | -1.5 |
+| VRAM Session | 62.1 | 63.2 | -1.88% | 2.55% | -0.8 |
+
+### lit-prefetch-nobranch-v1: ACCEPT-OVERRIDE (neutral instruction cut)
+eval: UPLOAD source +0.5% Z 0.4; VRAM session -1.9% se 2.5%. 6-session confirm: UPLOAD session -3.95% se 6.8% (noise), VRAM +5.2% se 2.6%. Lit+Seq span ratios 0.987, 1.011, 1.019, 0.930 (mean ~0.99): neutral, not slower. Loop 84->73 instr/iter, SALU 21->15, exec save/restore + 2 s_wait_alu removed. Kept per user policy (neutral instruction cuts are kept). Commit 9d5ea92.

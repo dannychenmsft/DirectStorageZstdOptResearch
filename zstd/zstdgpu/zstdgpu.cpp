@@ -16,9 +16,9 @@
 #define ZSTDGPU_ENABLE_TIMESTAMPS 1
 #endif
 
-// 1 puts a barrier between [Decompress Literals] and [Decompress Sequences] in timestamped builds, so each of
+// 1 puts a barrier between [Decompress Sequences] and [Decompress Literals] in timestamped builds, so each of
 // the two passes is timed alone. 0 (default) lets the two independent passes run concurrently, which shortens
-// the batch; the [Decompress Sequences] scope then times only what runs after the literals finish.
+// the batch; the [Decompress Literals] scope then times only what runs after the sequences finish.
 #ifndef ZSTDGPU_PROFILE_SERIALIZE_PASSES
 #define ZSTDGPU_PROFILE_SERIALIZE_PASSES 0
 #endif
@@ -4350,38 +4350,21 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         if (0 != zstdgpu_GetBatchFseArenaStreamCapacity(req))
         {
             // last written by [InitResources :: Memset :: Stage 1 :: FSE Arena Slots]
-            // next read/written by [Decompress Sequences]. Issued here rather than right before that pass: drivers
-            // implement a UAV barrier as a wait for all prior dispatches, which would serialise it after
-            // [Decompress Literals].
+            // next read/written by [Decompress Sequences]. Issued here, ahead of both concurrent passes: drivers
+            // implement a UAV barrier as a wait for all prior dispatches, so one between [Decompress Sequences] and
+            // [Decompress Literals] would serialise them.
             setResourceUavSync(barriers, bc++, req->resData.gpuOnly.FseArena);
         }
         cmdList->ResourceBarrier(bc, barriers);
         PIXEndEvent(cmdList);
     }
 
-    {
-        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Literals]");
-        // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
-        zstdgpu_Bind_InitHuffmanTableAndDecompressLiterals_Stage2(cmdList, req->srts, req->resData.gpuOnly, req->DecompressLiterals_StreamsPerGroup);
-        ZSTDGPU_KERNEL_SCOPE(DecompressLiterals, cmdList,
-            zstdgpu_DispatchIndirect(cmdList, InitHuffmanTableAndDecompressLiterals, DecompressLiterals);
-        );
-        PIXEndEvent(cmdList);
-    }
-
-#if ZSTDGPU_ENABLE_TIMESTAMPS && ZSTDGPU_PROFILE_SERIALIZE_PASSES
-    {
-        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"DUMMY Barrier for Profiling");
-        D3D12_RESOURCE_BARRIER barriers[1];
-        setResourceUavSync(barriers, 0, NULL);
-        cmdList->ResourceBarrier(_countof(barriers), barriers);
-        PIXEndEvent(cmdList);
-    }
-#endif
-
     // NOTE(pamartis): (can run in parallel with FSE-compressed Huffman Weight Decompression, right after FSE table initialisation)
-    // No barrier before this pass: it shares no resource with [Decompress Literals] (literals and sequence records
+    // No barrier between this pass and [Decompress Literals]: they share no resource (literals and sequence records
     // occupy opposite ends of DecompressedLiterals, separated by the guard band), so the two run concurrently.
+    // Dispatched first: groups launch in dispatch order, so once the groups of the two passes do not all fit on the
+    // GPU together, the groups of the second pass wait for groups to finish. The sequence streams are the longest
+    // serial chains of the two passes, so they all start at once and the literal groups fill in around them.
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Sequences]");
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
@@ -4404,6 +4387,26 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
                 zstdgpu_DispatchIndirect(cmdList, DecompressSequences, DecompressSequences);
             );
         }
+        PIXEndEvent(cmdList);
+    }
+
+#if ZSTDGPU_ENABLE_TIMESTAMPS && ZSTDGPU_PROFILE_SERIALIZE_PASSES
+    {
+        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"DUMMY Barrier for Profiling");
+        D3D12_RESOURCE_BARRIER barriers[1];
+        setResourceUavSync(barriers, 0, NULL);
+        cmdList->ResourceBarrier(_countof(barriers), barriers);
+        PIXEndEvent(cmdList);
+    }
+#endif
+
+    {
+        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Literals]");
+        // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
+        zstdgpu_Bind_InitHuffmanTableAndDecompressLiterals_Stage2(cmdList, req->srts, req->resData.gpuOnly, req->DecompressLiterals_StreamsPerGroup);
+        ZSTDGPU_KERNEL_SCOPE(DecompressLiterals, cmdList,
+            zstdgpu_DispatchIndirect(cmdList, InitHuffmanTableAndDecompressLiterals, DecompressLiterals);
+        );
         PIXEndEvent(cmdList);
     }
     {

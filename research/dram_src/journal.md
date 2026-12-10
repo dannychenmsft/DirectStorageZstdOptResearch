@@ -993,3 +993,28 @@ P:\Code\GH_DirectStorage\zstd\zstdgpu\zstdgpu.vcxproj(268,5): error MSB3073: The
 | UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.6 | +1.59% | 0.84% | 1.9 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.45% | 0.63% | -0.7 |
 | VRAM Session | 655.5 | 671.3 | -2.37% | 0.56% | -4.3 |
+
+## exp-3-s0streamwarm-v2b — Same design as v2. v1's [Parse Frames :: Warm Source] bulk source stream moves off Count Blocks' critical path into Stage 1, in two halves. Part 0 runs right after the Init Resources::Stage 1 scope and overlaps Init + memsets up to the Collect Blocks barrier. Part 1 runs right after the Collect Blocks scope and overlaps Collect Blocks up to the PCB barrier. System-memory source only; VRAM records the same commands as before.  [REJECT]
+
+- time 2026-12-09T20:40:36, explorer `exp-3`, class `stream-warm`, stage `stage1-init/pcb`, on best `0f38fbf`
+- hypothesis: v1 measured on UPLOAD: the stream makes Parse Compressed Blocks hit L2 (9.4 -> 7.7 ms, Z 20, VRAM parity) and helps Stage 2 (DecSeq / ExecSeq -4.5 / -6.3 ms, noisy). It cost Stage 0 +3.0 ms, i.e. 11.3 us/batch over 269 batches, because Count Blocks' hops queued behind it. 'After Count Blocks without a barrier' cannot hide that: every UAV barrier drains all in-flight compute, so the CB->PLF barrier would just wait for the warm. Stage 1 has two PCIe-idle windows before PCB, each ending at an existing barrier that drains the warm half. Window 1 is Init::Stage 1 (2.9 us/batch) plus the memsets, out of 21.6 us/batch of untimed Stage 1 time. Window 2 is Collect Blocks (6.3 us/batch); its reads already hit L2 (UPLOAD 1703 vs VRAM 1657 us). Each half is about 5.7 us/batch of bandwidth-bound loads, so most of the stream should hide and the PCB gain (about 6.2 us/batch) should net positive in the Stage 1 total. exp-2's frame-start warm (Stage 0) is complementary: it warms only frame-start lines for Count Blocks, while this streams every line for PCB and later passes.
+- verdict: **REJECT** — pass-level win (Stage 1 :: Parse Compressed Blocks (us) +18.18% Z 8.0) but: UPLOAD Stage 1 (us) -11.78% Z -8.0; source passes -1.22% not positive
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 713.6 | 719.5 | -0.94% | 2.19% | -0.4 |
+| UPLOAD Stage 2 | 678.4 | 681.5 | -0.58% | 2.23% | -0.3 |
+| UPLOAD Source passes | 357.7 | 361.8 | -1.22% | 2.02% | -0.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 355.9 | 357.7 | -0.65% | 2.41% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 228.1 | 229.2 | -0.64% | 2.36% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 60.1 | 60.5 | -0.89% | 2.88% | -0.3 |
+| UPLOAD Stage 1 | 20.3 | 23.0 | -11.78% | 1.67% | -8.0 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 13.0 | 13.0 | -0.19% | 1.94% | -0.1 |
+| UPLOAD Stage 0 | 10.1 | 10.1 | -0.47% | 1.67% | -0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.9 | 8.3 | +18.18% | 1.93% | 8.0 |
+| UPLOAD Stage 0 :: Parse Frames | 5.3 | 5.3 | +0.07% | 1.00% | 0.1 |
+| UPLOAD Stage 1 :: Parse Frames | 1.8 | 4.5 | -59.93% | 3.25% | -46.0 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.8 | 1.8 | -0.14% | 1.66% | -0.1 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.53% | 1.56% | -0.3 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -1.31% | 0.71% | -1.9 |
+| VRAM Session | 751.2 | 708.1 | +6.07% | 0.21% | 27.0 |

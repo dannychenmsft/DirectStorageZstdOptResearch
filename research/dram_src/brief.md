@@ -35,9 +35,36 @@ window, deeper or wider prefetch, and reordering are all fair game.
 - Measurement note: `SetStablePowerState(TRUE)` down-clocks RDNA4 and adds ±8% per-process noise, so the
   harness passes `--no-stable-pwr`.
 
-## Where the source is read (AMD PC kernel selection, `zstdgpu.cpp` ~1036)
+## CORRECTION (Evaluator, after 3 null results): the measured sequences kernel is the FSE-ARENA kernel
 
-1. **Decompress Sequences**: `DecompressSequences_SingleStream_ScalarFseLoad32`
+Session requests always set `partialFlags` (`zstdgpu.cpp` ~2567), so `zstdgpu_GetBatchFseArenaStreamCapacity`
+(~921) is nonzero. **Every session batch therefore runs `DecompressSequences_MultiStream_4_LdsOutCache_32`**
+(`zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache`, `zstdgpu_shaders.h` ~4067, with
+`kzstdgpu_DecompressSequences_FseArena` = 1). The SingleStream kernel described below runs only on the
+whole-buffer path, which the A/B never measures. exp-1, exp-2 and exp-4 edited SingleStream and measured
+exactly null for that reason. The exp-1 "L2 does not retain UPLOAD reads" conclusion is VOID.
+
+The arena kernel's structure:
+- The group is 128 threads (4 × wave32) with 32 streams per group, so each wave has 8 streams. **One lane
+  per stream decodes; lanes 8–31 of every wave sit idle in the decode loop.**
+- Prologue: the group claims an arena slot (atomics), then builds the FSE tables cooperatively into the
+  VRAM `inoutFseArena`. It then loads `seqRef` and calls `InitWithSegment` and the first `Refill` (source).
+- Decode loop, per lane: three FSE table loads `srt.inoutFseArena[state]` (VMEM, VRAM), then
+  `zstdgpu_ReadSeqBitsAndDecompress` and `zstdgpu_ReadExtraBitsAndUpdateState`, which refill the
+  `Backward_BitBuffer_V0` with 32-bit loads from the source (VMEM). Output goes to an LDS store cache,
+  flushed cooperatively every 32 sequences.
+- ISA (gfx1201, `tools/isa.ps1`): bitstream and table loads are `global_load_b32`/`buffer_load_b32`, both on
+  the **in-order `loadcnt`** counter. A register prefetch older than the next table load is therefore
+  drained when that table load is waited. To hide source latency, the prefetched bytes must arrive via a
+  path whose wait is not forced by the per-sequence table loads. Options:
+  - move the per-sequence table lookups off `loadcnt`, e.g. FSE tables in LDS (`dscnt`);
+  - issue the prefetch after the table loads, so it is younger and the wait is `loadcnt(1)`, not 0;
+  - stage the bitstream in LDS using the idle lanes or a separate phase;
+  - use wider loads (fewer round trips).
+
+## (Superseded for the session path) Where the source is read (AMD PC kernel selection, `zstdgpu.cpp` ~1036)
+
+1. **Decompress Sequences** (WHOLE-BUFFER path only; see the correction above): `DecompressSequences_SingleStream_ScalarFseLoad32`
    (`zstdgpu_ShaderEntry_DecompressSequences_SingleStream`, `zstdgpu_shaders.h` ~3726).
    - One 32-lane group per sequence stream (one per compressed block). **Lane 0 runs the entire FSE
      recurrence serially; lanes 1–31 return immediately.**

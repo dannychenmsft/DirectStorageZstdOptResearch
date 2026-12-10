@@ -1,3 +1,4 @@
 id,class,stage,verdict,upload_speedup_pct
 exp-1-seqwarm64-v1,warm,sequences,REJECT,0.349
 exp-2-seq-chunkpf64-v1,deep-prefetch,sequences,REJECT,0.725
+exp-4-seqlds-ring8k-v1,stage,sequences,REJECT,-0.062

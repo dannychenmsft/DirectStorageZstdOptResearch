@@ -76,3 +76,37 @@ passes).
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.1 | 1.0 | +0.21% | 0.28% | 0.8 |
 | UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +1.03% | 0.64% | 1.6 |
 | VRAM Session | 723.3 | 724.1 | -0.11% | 0.19% | -0.6 |
+
+## exp-4-seqlds-ring8k-v1 — SingleStream seq kernel: group stages bitstream into 8 KB LDS ring; lane-0 FSE refills read LDS  [REJECT]
+
+- time 2026-12-09T18:34:11, explorer `exp-4`, class `stage`, stage `sequences`, on best `7d16724`
+- hypothesis: UPLOAD-heap reads are not retained by L2/MALL (exp-1 warm result), so every 32-bit refill of zstdgpu_Backward_BitBuffer_V0 in the lane-0 FSE walker is a fully exposed PCIe round trip (~1 per sequence). Staging the bitstream into LDS in bulk bursts (all lanes, 16 Load4 per lane in flight = 8 KB per round trip) turns ~2000 dependent source round trips per 8 KB of bitstream into one, and the serial refills become ~100-cycle LDS reads.
+- verdict: **REJECT** — UPLOAD -0.06% Z -0.1 (needs >= 1.0% and Z >= 3.0)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 819.1 | 819.6 | -0.06% | 0.64% | -0.1 |
+| UPLOAD Stage 2 | 777.4 | 777.6 | -0.02% | 0.64% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 346.0 | 347.0 | -0.31% | 0.82% | -0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 323.5 | 324.6 | -0.35% | 0.96% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 71.9 | 70.9 | +1.24% | 1.83% | 0.7 |
+| UPLOAD Stage 1 | 21.7 | 22.1 | -1.44% | 0.94% | -1.6 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.3 | +1.18% | 0.82% | 1.4 |
+| UPLOAD Stage 0 | 15.2 | 15.3 | -0.93% | 0.42% | -2.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.6 | 9.6 | -0.16% | 0.60% | -0.3 |
+| UPLOAD Stage 0 :: Parse Frames | 4.4 | 4.5 | -2.07% | 2.20% | -1.0 |
+| UPLOAD Stage 1 :: Parse Frames | 3.7 | 3.9 | -6.37% | 3.67% | -1.9 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.89% | 0.57% | -1.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | +0.14% | 0.86% | 0.2 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.82% | 1.50% | -0.6 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | -0.15% | 1.09% | -0.1 |
+| VRAM Session | 736.6 | 742.4 | -0.83% | 1.35% | -0.6 |
+
+**Evaluator CORRECTION (after exp-4-seqlds-ring8k-v1):** session batches always run the FSE-ARENA sequences
+kernel `DecompressSequences_MultiStream_4_LdsOutCache_32`, because `partialFlags != 0` makes
+`zstdgpu_GetBatchFseArenaStreamCapacity` nonzero. The SingleStream kernel that exp-1, exp-2 and exp-4
+modified never runs in the A/B, which explains their exact nulls. These three results say NOTHING about
+the ideas themselves, and the exp-1 note that "L2 does not retain UPLOAD reads" is **VOID**. All three
+ideas (warming, register prefetch, LDS staging) are open again for the arena kernel. See the brief's
+CORRECTION section for its structure and ISA: one lane per stream, 8 streams per wave32, 24 idle lanes,
+VMEM table and bitstream loads on the in-order loadcnt.

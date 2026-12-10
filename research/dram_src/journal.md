@@ -2544,3 +2544,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 ### Confirmation (6 sessions x 3 runs, rep b128, prev = seqpackedsum)
 - exseq-startbitmap-v1: ES 0.989 UPLOAD / 1.051 VRAM (se 3.2%); eval 1.009 / 0.996. Mean ~1.01 -> not shown not-slower: REJECT.
 - resumefold-v1 (host-only barrier fold): session 0.991 UPLOAD / 0.997 VRAM (se 0.5%); eval 1.005 / 0.956. Neutral-to-slightly-faster (~0.5%), but it removes synchronization on the frame-resume path, which the rep corpus does not exercise and zstdgpu_tests (resume tests) cannot run here (no DSTESTPC_CONTENT). REJECT on risk: re-propose only with resume-test evidence.
+
+## exp-1-seqpendslot-v1 — Sequences lane-0 loop: pending cache slot carried in a VGPR (rotation swizzle) instead of made from the scalar loop index: no SALU->VALU s_wait_alu in the loop  [REJECT]
+
+- time 2026-12-10T03:56:23, explorer `exp-1`, class `latency (wait removal)`, stage `Decompress Sequences (arena _64_LdsOutCache_128, LdsDecode lane-0 loop)`, on best `fe94a3b`
+- hypothesis: After seqscalarctl the decode loop counter is an SGPR, so each step builds the pending sequence's cache slot as s_add(seqIdxInBatch-1) -> s_min(127) -> v_xad(^swizzle,+offset). On gfx12 that SALU result read by SALU/VALU costs two s_wait_alu depctr_sa_sdst(0) per step, both in the block BEFORE the step's window/table ds_loads, so every step stalls its load issue on them (same hazard class as the v_cmp/VCC waits seqmasksel removed). Carrying the slot per lane in a VGPR removes the SALU work and both waits, and lets the compiler issue all five LDS loads earlier.
+- verdict: **REJECT** — UPLOAD source passes -10.91% Z -6.8 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -7.41%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 56.6 | 61.1 | -7.41% | 1.93% | -4.1 |
+| UPLOAD Stage 2 | 54.3 | 58.6 | -7.50% | 1.86% | -4.4 |
+| UPLOAD Source passes | 31.4 | 35.3 | -10.91% | 1.80% | -6.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.2 | 30.7 | -11.65% | 1.74% | -7.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.2 | 25.9 | -2.64% | 2.33% | -1.2 |
+| UPLOAD Stage 1 | 1.6 | 1.7 | -4.79% | 4.10% | -1.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.64% | 3.49% | -1.1 |
+| VRAM Session | 56.3 | 59.1 | -4.65% | 1.53% | -3.2 |
+- seqpendslot-v1 note: removing both s_wait_alu (99->95 instr) still lost badly: Seq span 1.132 UPLOAD / 1.093 VRAM. A likely cause: the (k+swz)&mask swizzle changes LDS cache bank behavior or the flush pattern vs k^swz, or the per-lane VGPR carry lengthens the loop-carried VALU chain. Lesson: cutting the scalar index path loses if it adds a VALU op to the lane-0 chain.

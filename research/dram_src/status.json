@@ -1,13 +1,13 @@
 {
- "iterations": 114,
+ "iterations": 115,
  "accepts": 37,
  "last": {
-  "id": "exp-4-exseq-startbitmap-v1",
+  "id": "exp-1-seqpendslot-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -1.039,
-  "upload_z": -0.48,
-  "time": "2026-12-10T03:49:43"
+  "upload_speedup_pct": -10.912,
+  "upload_z": -6.8,
+  "time": "2026-12-10T03:56:23"
  },
- "best_commit": "bd618be",
+ "best_commit": "fe94a3b",
  "queue": []
 }

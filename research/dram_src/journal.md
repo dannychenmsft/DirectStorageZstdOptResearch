@@ -2598,3 +2598,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | -3.30% | 3.99% | -0.9 |
 | VRAM Session | 56.6 | 55.5 | +2.00% | 1.45% | 1.3 |
 - exseq-idxbias-v1 note: per-lane precomputed index biases (12->7 instructions before the loads, match index chain 3->1). Eval ES 1.021 UPLOAD / 0.980 VRAM; 6-session confirmation ES 1.021 / 1.074, session 1.022 / 1.068 -> REJECT (slower). The ES address-math chain is not the limiter.
+
+## exp-3-pcb-lbwindow-v1 — Wave-parallel windowed decoupled lookback in zstdgpu_GlobalExclusivePrefixSum  [REJECT]
+
+- time 2026-12-10T04:23:12, explorer `exp-3`, class `dep-chain`, stage `Stage 0/1 lookback prefix sums: Parse Compressed Blocks (4 lookbacks), PrefixSum, ComputePrefixSum`, on best `cea3348`
+- hypothesis: The decoupled-lookback walk is a serial chain of single-lane buffer_atomic_add (return) + s_wait_loadcnt 0, one round trip per predecessor block. All waves of a PCB batch (about 4-7 waves of 32 for 128-200 blocks) publish Self near-simultaneously, so the last wave walks k-1 Self blocks serially, 4 times per thread (hufLitStream, hufLitId, seqStream, seqIndex lookbacks), and the walks chain through the Full publishes. Polling a window of up to 32 predecessors with one wave-wide atomic turns each k-step walk into about one round trip.
+- verdict: **REJECT** — UPLOAD source passes -0.07% Z -0.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.28%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 58.0 | 57.7 | +0.28% | 2.86% | 0.1 |
+| UPLOAD Stage 2 | 55.5 | 55.3 | +0.32% | 2.81% | 0.1 |
+| UPLOAD Source passes | 32.1 | 32.0 | -0.07% | 2.68% | -0.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.6 | 27.6 | +0.00% | 2.54% | 0.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 25.9 | 25.7 | +0.70% | 3.11% | 0.2 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -1.53% | 4.06% | -0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -2.27% | 3.86% | -0.6 |
+| VRAM Session | 56.3 | 56.9 | -1.10% | 3.08% | -0.4 |
+- pcb-lbwindow-v1 note: a wave-wide 32-block window in the GlobalExclusivePrefixSum lookback. Parse Compressed Blocks 1.023 UPLOAD / 1.018 VRAM, session 0.997 / 1.011 -> REJECT (neutral, not an instruction cut). Stage 1 is about 1.7 ms of about 57 ms, so it isn't worth pursuing at b128.

@@ -1,13 +1,15 @@
 {
- "iterations": 117,
+ "iterations": 118,
  "accepts": 37,
  "last": {
-  "id": "exp-4-exseq-idxbias-v1",
+  "id": "exp-3-pcb-lbwindow-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -2.65,
-  "upload_z": -0.94,
-  "time": "2026-12-10T04:20:17"
+  "upload_speedup_pct": -0.068,
+  "upload_z": -0.03,
+  "time": "2026-12-10T04:23:12"
  },
- "best_commit": "96fe84a",
- "queue": []
+ "best_commit": "cea3348",
+ "queue": [
+  "exp-1-seqbitcnt-v1"
+ ]
 }

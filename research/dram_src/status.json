@@ -1,13 +1,15 @@
 {
- "iterations": 21,
- "accepts": 6,
+ "iterations": 22,
+ "accepts": 7,
  "last": {
-  "id": "exp-4-pf-hdrpipe-v1",
+  "id": "exp-2-parse-plfplan-v2",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.204,
-  "upload_z": 1.23,
-  "time": "2026-12-09T19:43:41"
+  "upload_speedup_pct": 0.734,
+  "upload_z": 1.46,
+  "time": "2026-12-09T19:47:53"
  },
- "best_commit": "5301f1e",
- "queue": []
+ "best_commit": "e9d903b",
+ "queue": [
+  "exp-1-warm128-v1"
+ ]
 }

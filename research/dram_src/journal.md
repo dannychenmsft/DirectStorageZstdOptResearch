@@ -635,3 +635,28 @@ GATE FAIL fuzz-whole: rc=1
 - plfplan-v1 removed Plan Last Frame (4.1 to 0.3 ms) but bloated the shared ParseFrames shader (VGPRs 63 to 66, 1 KB LDS), so Stage 1 Parse Frames got 14-20% slower. v2 must put the plan code in a separate permutation.
 - parsewarm-v3: VRAM Parse Compressed Blocks -3%, UPLOAD neutral, so rejected for this objective.
 - Gaps on HEAD 69fe2f4 (UPLOAD vs VRAM, ms): Stage 0 12.4 vs 8.5 (Plan Last Frame 3.7 vs 2.1); Parse Compressed Blocks 9.3 vs 7.7; Huffman Weights 15.4 vs 14.4; Sequences/Literals at parity.
+
+## exp-2-parse-plfplan-v2 — plfplan v1 moved into a separate ParseFrames permutation used only by the Stage 0 Count Blocks and Plan Last Frame dispatches of LastFramePartial requests; Stage 1 kernel ISA is byte-identical to HEAD  [ACCEPT]
+
+- time 2026-12-09T19:47:53, explorer `exp-2`, class `restructure`, stage `parse`, on best `072dc25`
+- hypothesis: v1 removed Plan Last Frame: 4.1 -> 0.3 ms UPLOAD and 2.5 -> 0.3 ms VRAM. Stage 1 Parse Frames regressed by about 0.8 ms on both sources only because it ran the same, larger kernel: 66 VGPRs, 1 KB static LDS and +48% code. Splitting the plan code into its own permutation should keep the PLF win and remove the Stage 1 regression. PLF on HEAD is 3.7 ms UPLOAD / 2.1 ms VRAM.
+- verdict: **ACCEPT** — pass-level: Stage 0 (us) +16.94% Z 56.8; Stage 0 :: Plan Last Frame (us) +1299.72% Z 2734.0; source passes +0.73% Z 1.5, session +0.33%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 683.6 | 681.3 | +0.33% | 0.51% | 0.6 |
+| UPLOAD Stage 2 | 647.1 | 646.6 | +0.06% | 0.53% | 0.1 |
+| UPLOAD Source passes | 352.1 | 349.4 | +0.73% | 0.50% | 1.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 331.6 | 331.9 | -0.11% | 0.59% | -0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 223.3 | 222.9 | +0.13% | 0.54% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 56.3 | 56.5 | -0.28% | 0.72% | -0.4 |
+| UPLOAD Stage 1 | 19.4 | 19.4 | -0.12% | 0.36% | -0.3 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.6 | 15.7 | -0.71% | 0.78% | -0.9 |
+| UPLOAD Stage 0 | 12.5 | 10.7 | +16.94% | 0.25% | 56.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.3 | 9.3 | -0.02% | 0.42% | -0.0 |
+| UPLOAD Stage 0 :: Plan Last Frame | 3.7 | 0.3 | +1299.72% | 0.03% | 2734.0 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +1.53% | 0.36% | 4.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.31% | 0.47% | -0.7 |
+| UPLOAD Stage 1 :: Parse Frames | 1.6 | 1.7 | -2.43% | 0.72% | -3.5 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.23% | 0.20% | 1.2 |
+| VRAM Session | 675.5 | 681.0 | -0.82% | 2.32% | -0.4 |

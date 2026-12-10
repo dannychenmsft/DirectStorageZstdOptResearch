@@ -88,6 +88,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuParseCompressedBlocks.h"
 #include "ZstdGpuParseFrames.h"
 #include "ZstdGpuParseFramesPlanLastFrame.h"
+#include "ZstdGpuParseFramesWarmFrameStarts.h"
 #include "ZstdGpuPrefixSequenceOffsets.h"
 #include "ZstdGpuPrefixSum.h"
 #include "ZstdGpuPrefixSumInclusive.h"
@@ -613,6 +614,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(ParseCompressedBlocks                            ,   L"Parse Compressed Blocks")                                             \
     ZSTDGPU_KERNEL(ParseFrames                                      ,   L"Parse Frames")                                                        \
     ZSTDGPU_KERNEL(ParseFramesPlanLastFrame                         ,   L"Parse Frames (Plans Last Frame)")                                     \
+    ZSTDGPU_KERNEL(ParseFramesWarmFrameStarts                       ,   L"Parse Frames (Warm Frame Starts)")                                    \
     ZSTDGPU_KERNEL(PrefixSequenceOffsets                            ,   L"Prefix Sequence Offsets")                                             \
     ZSTDGPU_KERNEL(PrefixSum                                        ,   L"Prefix Sum")                                                          \
     ZSTDGPU_KERNEL(PrefixSumInclusive                               ,   L"Prefix Sum (Inclusive)")                                              \
@@ -783,6 +785,7 @@ struct zstdgpu_PersistentContextImpl
     d3d12aid_ComputeRsPs    PrefixSumInclusive;
     ID3D12CommandSignature *PrefixSumInclusive_CmdSig;
     d3d12aid_ComputeRsPs    ParseFramesPlanLastFrame;
+    d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
 };
 
@@ -836,6 +839,8 @@ struct zstdgpu_PerRequestContextImpl
     ID3D12CommandSignature *PrefixSumInclusive_CmdSig;
     // [Parse Frames] variant for a partial decode's stage 0 (see `ZstdGpuParseFramesPlanLastFrame.hlsl`).
     d3d12aid_ComputeRsPs    ParseFramesPlanLastFrame;
+    // [Parse Frames :: Warm Frame Starts] (see `ZstdGpuParseFramesWarmFrameStarts.hlsl`), binds with the ParseFrames SRT.
+    d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
 
     zstdgpu_Srts            srts;
@@ -1007,6 +1012,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
         const zstdgpu_CompiledShader *shaderDecompressSequencesFseArena = NULL;
         const zstdgpu_CompiledShader *shaderPrefixSumInclusive = ZSTDGPU_KERNEL_GET(PrefixSumInclusive);
         const zstdgpu_CompiledShader *shaderParseFramesPlanLastFrame = ZSTDGPU_KERNEL_GET(ParseFramesPlanLastFrame);
+        const zstdgpu_CompiledShader *shaderParseFramesWarmFrameStarts = ZSTDGPU_KERNEL_GET(ParseFramesWarmFrameStarts);
 
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
@@ -1144,6 +1150,10 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
         context->ParseFramesPlanLastFrame.rs->SetName(shaderParseFramesPlanLastFrame->desc);
         context->ParseFramesPlanLastFrame.ps->SetName(shaderParseFramesPlanLastFrame->desc);
 
+        d3d12aid_ComputeRsPs_Create(&context->ParseFramesWarmFrameStarts, device, shaderParseFramesWarmFrameStarts->code, shaderParseFramesWarmFrameStarts->size);
+        context->ParseFramesWarmFrameStarts.rs->SetName(shaderParseFramesWarmFrameStarts->desc);
+        context->ParseFramesWarmFrameStarts.ps->SetName(shaderParseFramesWarmFrameStarts->desc);
+
         *outPersistentContext = context;
         return ZSTDGPU_ENUM_CONST(StatusSuccess);
     }
@@ -1164,6 +1174,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPersistentContext(void **outMemoryBlock, uin
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->DecompressSequencesFseArena);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->PrefixSumInclusive);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->ParseFramesPlanLastFrame);
+        d3d12aid_ComputeRsPs_Release(&inPersistentContext->ParseFramesWarmFrameStarts);
 
         D3D12AID_SAFE_RELEASE(inPersistentContext->dispatchCmdSig);
 
@@ -1242,6 +1253,9 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
         context->ParseFramesPlanLastFrame = persistentContext->ParseFramesPlanLastFrame;
         context->ParseFramesPlanLastFrame.rs->AddRef();
         context->ParseFramesPlanLastFrame.ps->AddRef();
+        context->ParseFramesWarmFrameStarts = persistentContext->ParseFramesWarmFrameStarts;
+        context->ParseFramesWarmFrameStarts.rs->AddRef();
+        context->ParseFramesWarmFrameStarts.ps->AddRef();
         context->executeIndirectWorkaround = persistentContext->executeIndirectWorkaround;
 
         context->srts.heap = NULL;
@@ -1322,6 +1336,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPerRequestContext(void **outMemoryBlock, uin
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->DecompressSequencesFseArena);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->PrefixSumInclusive);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->ParseFramesPlanLastFrame);
+        d3d12aid_ComputeRsPs_Release(&inPerRequestContext->ParseFramesWarmFrameStarts);
 
         D3D12AID_SAFE_RELEASE(inPerRequestContext->dispatchCmdSig);
 
@@ -3369,6 +3384,23 @@ void zstdgpu_SubmitStage0(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
     // NOTE(pamartis): So far we don't include upload into measurement intentionally
     req->timestampSlot[kzstdgpu_KernelScope_Stage0_Start] = d3d12aid_Timestamps_Push(&req->timestamps, cmdList);
 #endif
+    if (0 != req->zstdFrameCount)
+    {
+        /*
+         *  [Parse Frames :: Count Blocks] starts every frame with dependent reads of its reference and of its first
+         *  source lines. [Parse Frames :: Warm Frame Starts] issues those loads now, alongside [Init Resources] and the
+         *  memsets (no barrier between them; it writes nothing), and the barrier before Count Blocks waits for it, so
+         *  those reads hit the L2 (see `zstdgpu_ShaderEntry_ParseFrames_WarmFrameStarts`). The shader relies on being
+         *  bound with `countBlocksOnly` = 1.
+         */
+        zstdgpu_Srts warmFrameStartsSrts = req->srts;
+        warmFrameStartsSrts.ParseFrames = req->ParseFramesWarmFrameStarts;
+
+        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Parse Frames :: Warm Frame Starts]");
+        zstdgpu_Bind_ParseFrames_Stage0(cmdList, warmFrameStartsSrts, req->resData.gpuOnly, req->zstdFrameCount, req->resInfo.CompressedData_ByteSize, /* countBlocksOnly */ 1u, req->partialFlags, req->partialLastFrameLimit, ~0u, req->frameBase, req->resumeTag);
+        cmdList->Dispatch(ZSTDGPU_TG_COUNT(req->zstdFrameCount, kzstdgpu_TgSizeX_ParseCompressedBlocks), 1, 1);
+        PIXEndEvent(cmdList);
+    }
     {
         const uint32_t initResourcesStage = 0;
 

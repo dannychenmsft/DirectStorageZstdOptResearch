@@ -1249,6 +1249,37 @@ static inline void zstdgpu_ShaderEntry_ParseFrames(ZSTDGPU_PARAM_INOUT(zstdgpu_P
 #endif
 }
 
+/*
+ *  [Parse Frames :: Warm Frame Starts] (see `ZstdGpuParseFramesWarmFrameStarts.hlsl`): dispatched first in stage 0,
+ *  with no barrier until the one before [Parse Frames :: Count Blocks], so it runs alongside [Init Resources] and the
+ *  memsets. Count Blocks starts every frame with a chain of dependent reads: the frame's reference, then the frame's
+ *  first dword, then the frame header and the first block header, which may sit in the next line. This kernel issues
+ *  the same loads ahead of time, one thread per frame and the two source loads together, so that the chain hits the
+ *  L2. Nothing is written.
+ */
+static void zstdgpu_ShaderEntry_ParseFrames_WarmFrameStarts(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseFrames_SRT) srt, uint32_t threadId)
+{
+    if (threadId >= srt.frameCount)
+        return;
+
+    const uint32_t callerFrameIdx = srt.frameBase + threadId;
+    const zstdgpu_OffsetAndSize frame = srt.inFramesRefs[callerFrameIdx];
+    const uint32_t frameEnd = zstdgpu_MinU32(frame.offs + frame.size, srt.compressedBufferSizeInBytes);
+    if (frame.offs >= frameEnd)
+        return;
+
+    // The magic, the frame header (18 bytes at most) and the first block header's two dwords end within 32 bytes.
+    const uint32_t lastByte = zstdgpu_MinU32(frame.offs + 32u, frameEnd - 1u);
+    const uint32_t acc = srt.inCompressedData[frame.offs >> 2u] | srt.inCompressedData[lastByte >> 2u];
+
+    // The host binds this dispatch with `countBlocksOnly` = 1, so the odd `acc | 1` never equals `countBlocksOnly - 1`
+    // and the store never runs; the compiler cannot prove that, so it keeps the loads.
+    if ((acc | 1u) == srt.countBlocksOnly - 1u)
+    {
+        srt.inoutFrameStatus[callerFrameIdx] = acc;
+    }
+}
+
 static void zstdgpu_ShaderEntry_InitResources(ZSTDGPU_PARAM_INOUT(zstdgpu_InitResources_SRT) srt, uint32_t threadId)
 {
     ZSTDGPU_UNUSED(threadId);

@@ -119,3 +119,4 @@ exp-4-exseq-idxbias-v1,wait,ExecuteSequences,REJECT,-2.65
 exp-3-pcb-lbwindow-v1,dep-chain,"Stage 0/1 lookback prefix sums: Parse Compressed Blocks (4 lookbacks), PrefixSum, ComputePrefixSum",REJECT,-0.068
 exp-1-seqbitcnt-v1,dep-chain,Decompress Sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop),REJECT,1.547
 exp-3-lit-wincarry-v1,dep-chain,Decompress Literals (Lit+Seq span; Literals interior 4-decode loop),REJECT,-7.997
+exp-4-exseq-warmwave-v1,warm,ExecuteSequences,REJECT,0.935

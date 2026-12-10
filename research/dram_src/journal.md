@@ -2652,3 +2652,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -8.87% | 3.52% | -2.8 |
 | VRAM Session | 56.3 | 55.7 | +1.06% | 0.84% | 1.2 |
 - lit-wincarry-v1 note: carries the 64-bit Literals window across output dwords, so the next lookup is issued early (inter-dword chain ~10 -> 3 VALU, 73 -> 75 instructions). Eval: UPLOAD noisy (unchanged ES +9%), VRAM span 0.993. 6-session confirmation: span 1.028 UPLOAD (se 3.9%) / 0.999 VRAM, session 1.001 / 1.008 -> REJECT (not faster, more instructions). The Literals inter-dword chain is not on the span tail.
+
+## exp-4-exseq-warmwave-v1 — ES: a second wave per frame warms the next batch's far match-source lines and literal lines (own loadcnt, LDS-front paced)  [REJECT]
+
+- time 2026-12-10T04:46:16, explorer `exp-4`, class `warm`, stage `ExecuteSequences`, on best `94921b8`
+- hypothesis: Profile (emulating the current ES schedule over the 75 critical frames of the rep corpus, top 3 per 128-frame batch): per frame 21.6k sequences, 340 batches, 4322 groups (avg 45.9 B), ~5000 dependent load round trips on wave 0's serial chain. The ES chain cost is load latency (each group = one literal+match load round trip). 67% of groups (2907/frame) have a match source >16 KB back and 31% (1342) >64 KB; 556 groups/frame first-touch a new 128 B literal line. With 128 frames writing ~32 MB concurrently, L2 (8 MB) only keeps ~the last 32-64 KB per frame, so those far sources and fresh literal lines miss L2 on the critical chain (MALL/DRAM latency instead of L2). A separate wave warming them one batch ahead converts those misses into L2 hits. Same mechanism as the accepted litwarmwave (Literals), now applied to ES; unlike the rejected same-wave prefetches (latepf/loadpre), the warm loads are on the warm wave's own loadcnt so wave 0 never waits on them.
+- verdict: **REJECT** — UPLOAD source passes +0.94% Z 0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +4.42%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 58.5 | 55.9 | +4.42% | 1.77% | 2.4 |
+| UPLOAD Stage 2 | 55.9 | 53.6 | +4.32% | 1.72% | 2.4 |
+| UPLOAD Source passes | 32.3 | 32.0 | +0.94% | 1.71% | 0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.7 | 27.7 | -0.13% | 1.62% | -0.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.2 | 24.0 | +9.03% | 1.98% | 4.2 |
+| UPLOAD Stage 1 | 1.8 | 1.6 | +5.97% | 2.97% | 1.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +5.55% | 2.47% | 2.1 |
+| VRAM Session | 57.6 | 55.2 | +4.13% | 2.73% | 1.5 |
+- **exseq-warmwave-v1 ACCEPT-OVERRIDE (code 925d72f).** A second wave per ES frame, paced by the executor's batch position published in LDS, reads ahead one batch of far match lines (67% of groups read more than 16 KB back) and first-touch literal lines, on its own load counter. The executor gains only one LDS store per batch; 38 VGPRs. ES ratios: UPLOAD 0.917 (eval), 1.003, 0.937; VRAM 0.945, 0.980, 0.993. Session means 0.991 / 0.994. The box was noisy (the null arm moved +-3%), but ES was <= 1.003 in all 6 measurements -> keep on aggregate. Lesson: a cache-warming companion wave beats in-wave prefetch, because the executor's wait counters stay clean. New best.

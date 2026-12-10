@@ -1,13 +1,15 @@
 {
- "iterations": 120,
+ "iterations": 121,
  "accepts": 37,
  "last": {
-  "id": "exp-3-lit-wincarry-v1",
+  "id": "exp-4-exseq-warmwave-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -7.997,
-  "upload_z": -3.03,
-  "time": "2026-12-10T04:40:16"
+  "upload_speedup_pct": 0.935,
+  "upload_z": 0.54,
+  "time": "2026-12-10T04:46:16"
  },
- "best_commit": "599553d",
- "queue": []
+ "best_commit": "94921b8",
+ "queue": [
+  "exp-1-seqstageskip-v1"
+ ]
 }

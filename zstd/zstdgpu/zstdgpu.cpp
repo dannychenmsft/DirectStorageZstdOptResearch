@@ -16,6 +16,13 @@
 #define ZSTDGPU_ENABLE_TIMESTAMPS 1
 #endif
 
+// 1 puts a barrier between [Decompress Literals] and [Decompress Sequences] in timestamped builds, so each of
+// the two passes is timed alone. 0 (default) lets the two independent passes run concurrently, which shortens
+// the batch; the [Decompress Sequences] scope then times only what runs after the literals finish.
+#ifndef ZSTDGPU_PROFILE_SERIALIZE_PASSES
+#define ZSTDGPU_PROFILE_SERIALIZE_PASSES 0
+#endif
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -4332,14 +4339,23 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
     // Needed by Initialisation of Huffman Tables
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"Barrier with Resources for [Init Huffman Table]");
-        D3D12_RESOURCE_BARRIER barriers[2];
+        D3D12_RESOURCE_BARRIER barriers[3];
+        uint32_t bc = 0;
         // last written by [Decompress Huffman Weights] and [Decode Uncompressed Huffman Weights]
         // next read by [Init Huffman Table and Decompress Literals]
-        setResourceUavToSrvSync(barriers, 0, req->resData.gpuOnly.DecompressedHuffmanWeights);
+        setResourceUavToSrvSync(barriers, bc++, req->resData.gpuOnly.DecompressedHuffmanWeights);
         // last written by [Decompress Huffman Weights]
         // next read by [Init Huffman Table and Decompress Literals]
-        setResourceUavToSrvSync(barriers, 1, req->resData.gpuOnly.DecompressedHuffmanWeightCount);
-        cmdList->ResourceBarrier(_countof(barriers), barriers);
+        setResourceUavToSrvSync(barriers, bc++, req->resData.gpuOnly.DecompressedHuffmanWeightCount);
+        if (0 != zstdgpu_GetBatchFseArenaStreamCapacity(req))
+        {
+            // last written by [InitResources :: Memset :: Stage 1 :: FSE Arena Slots]
+            // next read/written by [Decompress Sequences]. Issued here rather than right before that pass: drivers
+            // implement a UAV barrier as a wait for all prior dispatches, which would serialise it after
+            // [Decompress Literals].
+            setResourceUavSync(barriers, bc++, req->resData.gpuOnly.FseArena);
+        }
+        cmdList->ResourceBarrier(bc, barriers);
         PIXEndEvent(cmdList);
     }
 
@@ -4353,7 +4369,7 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         PIXEndEvent(cmdList);
     }
 
-#if ZSTDGPU_ENABLE_TIMESTAMPS
+#if ZSTDGPU_ENABLE_TIMESTAMPS && ZSTDGPU_PROFILE_SERIALIZE_PASSES
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"DUMMY Barrier for Profiling");
         D3D12_RESOURCE_BARRIER barriers[1];
@@ -4364,15 +4380,10 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
 #endif
 
     // NOTE(pamartis): (can run in parallel with FSE-compressed Huffman Weight Decompression, right after FSE table initialisation)
+    // No barrier before this pass: it shares no resource with [Decompress Literals] (literals and sequence records
+    // occupy opposite ends of DecompressedLiterals, separated by the guard band), so the two run concurrently.
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Sequences]");
-        if (0 != zstdgpu_GetBatchFseArenaStreamCapacity(req))
-        {
-            D3D12_RESOURCE_BARRIER barriers[1];
-            // last written by [InitResources :: Memset :: Stage 1 :: FSE Arena Slots]
-            setResourceUavSync(barriers, 0, req->resData.gpuOnly.FseArena);
-            cmdList->ResourceBarrier(_countof(barriers), barriers);
-        }
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
         if (zstdgpu_UsesFseArenaKernel(req))
         {

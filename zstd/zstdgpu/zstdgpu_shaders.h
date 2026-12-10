@@ -4461,8 +4461,8 @@ static inline void zstdgpu_Backward_SeqBitReader_ReadInitialStates(ZSTDGPU_PARAM
 
 // A decode table element of the LdsOutCache sequences kernel: the extra bit count and baseline of the element's symbol
 // (the decoded value is the baseline plus the extra bits), and the state bit count and next-state base (the next state
-// is the base plus the state bits). `packed` holds the extra bit count in bits 0-4 and the state bit count in bits 6-9,
-// with bits 5 and 10 clear (see `zstdgpu_PackSeqArenaElem`).
+// is the base plus the state bits). `packed` holds the extra bit count in bits 0-4 and the element's bit count, the extra
+// and state bit counts summed, in bits 6-11, with bits 5 and 12 clear (see `zstdgpu_PackSeqArenaElem`).
 typedef struct zstdgpu_SeqTableElem
 {
     uint32_t extraBitcnt;
@@ -4492,17 +4492,18 @@ static inline zstdgpu_SeqTableElem zstdgpu_SeqTableElem_FromFseElem(uint32_t fse
     }
     elem.stateBitcnt = zstdgpu_FseElem_Bitcnt(fseElem);
     elem.nstate = zstdgpu_FseElem_NState(fseElem);
-    elem.packed = elem.extraBitcnt | (elem.stateBitcnt << 6u);
+    elem.packed = elem.extraBitcnt | ((elem.extraBitcnt + elem.stateBitcnt) << 6u);
     return elem;
 }
 
 // A sequence decode table element in the FSE arena, with the symbol already resolved to its extra bit count and
 // baseline when the table is built, so decoding reads no static table: the extra bit count in bits 0-4 (an offset code
-// is clamped as in `zstdgpu_SeqTableElem_FromFseElem`), the state bit count in bits 6-9 (at most 9), the next-state base
-// in bits 11-19 (it is below the table size, at most 512) and, for LL and ML, the baseline less
-// `(1 << extra bit count) - 1` (at most 68) in bits 20-31. Bits 5 and 10 are clear, so the sum of a sequence's three
-// elements holds the sum of their extra bit counts (at most 28 + 16 + 16) in bits 0-5 and the sum of their state bit
-// counts (at most 27) in bits 6-10. Out-of-range symbols, in corrupt tables only, are clamped to the last code.
+// is clamped as in `zstdgpu_SeqTableElem_FromFseElem`), the element's bit count, the extra and state bit counts summed
+// (at most 28 + 9), in bits 6-11, the next-state base in bits 13-21 (it is below the table size, at most 512) and, for LL
+// and ML, the baseline less `(1 << extra bit count) - 1` (at most 68) in bits 22-31. Bits 5 and 12 are clear, so the sum
+// of a sequence's three elements holds the sum of their extra bit counts (at most 28 + 16 + 16) in bits 0-5 and the
+// sequence's bit count (at most 60 + 27) in bits 6-12. Out-of-range symbols, in corrupt tables only, are clamped to the
+// last code.
 static inline uint32_t zstdgpu_PackSeqArenaElem(uint32_t tableType, uint32_t symbol, uint32_t stateBitcnt, uint32_t nstate)
 {
     uint32_t extraBitcnt = zstdgpu_MinU32(symbol, kzstdgpu_SeqOffset_Encoded_BitBase - 1);
@@ -4521,7 +4522,7 @@ static inline uint32_t zstdgpu_PackSeqArenaElem(uint32_t tableType, uint32_t sym
         stateBitcnt = 0u;
         nstate = 0u;
     }
-    return extraBitcnt | ((stateBitcnt & 15u) << 6u) | ((nstate & 0x1ffu) << 11u) | (baselineRest << 20u);
+    return extraBitcnt | ((extraBitcnt + (stateBitcnt & 15u)) << 6u) | ((nstate & 0x1ffu) << 13u) | (baselineRest << 22u);
 }
 
 // The next-state base keeps the field above it: the decoder masks every state to the table before it reads the table
@@ -4532,12 +4533,12 @@ static inline zstdgpu_SeqTableElem zstdgpu_SeqTableElem_FromArenaElem(uint32_t a
 {
     zstdgpu_SeqTableElem elem;
     elem.extraBitcnt = arenaElem & 31u;
-    elem.baseline = tableType == 1u ? 1u << elem.extraBitcnt : (arenaElem >> 20u) + ((1u << elem.extraBitcnt) - 1u);
-    elem.stateBitcnt = (arenaElem >> 6u) & 15u;
+    elem.baseline = tableType == 1u ? 1u << elem.extraBitcnt : (arenaElem >> 22u) + ((1u << elem.extraBitcnt) - 1u);
+    elem.stateBitcnt = ((arenaElem >> 6u) & 63u) - elem.extraBitcnt;
 #if kzstdgpu_DecompressSequences_LdsDecode
-    elem.nstate = (arenaElem >> 11u) & 0x1ffu;
+    elem.nstate = (arenaElem >> 13u) & 0x1ffu;
 #else
-    elem.nstate = arenaElem >> 11u;
+    elem.nstate = arenaElem >> 13u;
 #endif
     elem.packed = arenaElem;
     return elem;
@@ -4565,11 +4566,11 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t bitcntMLen = elemMLen.extraBitcnt;
 
 #if kzstdgpu_DecompressSequences_LdsDecode
-    // The bit counts of the three elements sum in a single add of the packed elements, rather than an extract each and
-    // then an add, on the serial path from one step's table reads to the next.
+    // The extra bit count and the bit count of the sequence sum in a single add of the packed elements, rather than an
+    // extract each and then an add, on the serial path from one step's table reads to the next.
     const uint32_t bitcntSums = elemOffs.packed + elemMLen.packed + elemLLen.packed;
     const uint32_t bitcntValues = bitcntSums & 63u;
-    const uint32_t restbitcnt = (bitcntSums >> 6u) & 31u;
+    const uint32_t bitcnt = (bitcntSums >> 6u) & 127u;
 #else
     const uint32_t bitcntValues = bitcntOffs + bitcntMLen + bitcntLLen;
 #endif
@@ -4591,8 +4592,8 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t restbitcntOffs = elemOffs.stateBitcnt;
 #if !kzstdgpu_DecompressSequences_LdsDecode
     const uint32_t restbitcnt = restbitcntLLen + restbitcntMLen + restbitcntOffs;
-#endif
     const uint32_t bitcnt = bitcntValues + restbitcnt;
+#endif
 
 #if kzstdgpu_DecompressSequences_LdsDecode
     // They end past the window only if the extra bits take more than 38 of its bits. So, if the extra bits take 32 or more,
@@ -4604,8 +4605,7 @@ static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdg
     const uint32_t restWindowHi = ((uint32_t)window & restSelect) | ((uint32_t)(window >> 32u) & ~restSelect);
     const uint32_t restWindowLo = (windowBelow & restSelect) | ((uint32_t)window & ~restSelect);
     const uint64_t restWindow = ((uint64_t)restWindowHi << 32u) | restWindowLo;
-    // `((bitcntValues & 32) - bitcnt) & 63`, with one less step.
-    const uint32_t restBits = (uint32_t)(restWindow >> ((0u - (bitcntValues & 31u) - restbitcnt) & 63u));
+    const uint32_t restBits = (uint32_t)(restWindow >> (((bitcntValues & 32u) - bitcnt) & 63u));
 #else
     ZSTDGPU_UNUSED(windowBelow);
     uint32_t restBits = (uint32_t)(window >> ((64u - bitcnt) & 63u));

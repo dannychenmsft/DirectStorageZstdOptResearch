@@ -16,9 +16,10 @@ SRC_FLAGS = {'vram': [], 'upload': ['--src-upload'], 'l0': ['--src-l0']}
 
 
 def cpu_load():
+    # Min of 3 samples: a single WMI sample often catches our own process start-up.
     try:
         out = subprocess.run(['powershell', '-NoProfile', '-Command',
-                              '(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average'],
+                              '(1..3 | % { Start-Sleep 1; (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average } | Measure-Object -Minimum).Minimum'],
                              capture_output=True, text=True, timeout=60).stdout.strip()
         return float(out)
     except Exception:

@@ -193,7 +193,14 @@ def main():
             s = up['Session (us)']
     res.update(upload_speedup_pct=round(s['speedup_pct'], 3), upload_se_pct=round(s['se_pct'], 3), upload_z=round(s['z'], 2),
                upload_n=s['n'], upload_best_ms=round(s['best_ms'], 1), upload_cand_ms=round(s['cand_ms'], 1))
-    pv = run_ab(cand, 'vram', 4, f'{args.id}_vram')
+    pv = None
+    for attempt in range(3):
+        wait_quiet()
+        pv = run_ab(cand, 'vram', 4, f'{args.id}_vram')
+        if pv:
+            break
+    if not pv and s['speedup_pct'] >= MIN_GAIN and s['z'] >= MIN_Z:
+        return finish('ERROR', f"UPLOAD {s['speedup_pct']:+.2f}% Z {s['z']:.1f} but VRAM guard could not run; re-evaluate")
     if pv:
         vr = stats(pv)
         v = vr['Session (us)']

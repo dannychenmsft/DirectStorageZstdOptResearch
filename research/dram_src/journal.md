@@ -150,3 +150,37 @@ and the parse passes about +2.4 ms. Next obvious levers:
 - warming in the parse and Huffman-weights passes;
 - a cheaper or better-overlapped warm in sequences;
 - further sequence-loop latency cuts (now L2-hit latency) via LDS staging or prefetch.
+
+## exp-1-litwarm64-v1 — Warm burst of the literal streams in the fused InitHuffmanTableAndDecompressLiterals kernel  [ACCEPT]
+
+- time 2026-12-09T18:54:28, explorer `exp-1`, class `warm`, stage `literals`, on best `c16859c`
+- hypothesis: Same mechanism as the accepted arena warm: the Huffman stream decoders refill serially from the UPLOAD source, so each 64 B line miss costs one exposed PCIe round trip. L2 retains UPLOAD reads, so a wide parallel touch of every line of the group's literal streams before the table init turns those serial misses into L2 hits.
+- verdict: **ACCEPT** — UPLOAD +1.51% Z 3.9
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 694.2 | 683.8 | +1.51% | 0.38% | 3.9 |
+| UPLOAD Stage 2 | 652.0 | 641.6 | +1.61% | 0.39% | 4.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 325.3 | 325.6 | -0.11% | 0.64% | -0.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 219.7 | 219.5 | +0.08% | 0.36% | 0.2 |
+| UPLOAD Stage 2 :: Decompress Literals | 70.7 | 61.7 | +14.62% | 0.43% | 29.6 |
+| UPLOAD Stage 1 | 22.2 | 22.2 | -0.31% | 0.73% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.7 | 15.5 | +1.28% | 0.60% | 2.1 |
+| UPLOAD Stage 0 | 15.3 | 15.2 | +0.22% | 0.26% | 0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.7 | 9.7 | +0.09% | 0.39% | 0.2 |
+| UPLOAD Stage 0 :: Parse Frames | 4.4 | 4.5 | -0.44% | 1.98% | -0.2 |
+| UPLOAD Stage 1 :: Parse Frames | 4.0 | 4.0 | -1.83% | 3.52% | -0.5 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.02% | 0.43% | -0.1 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | -0.10% | 0.67% | -0.2 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | +0.36% | 0.44% | 0.8 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +0.15% | 0.72% | 0.2 |
+
+> **Evaluator note (exp-1-litwarm64-v1).** The VRAM guard inside eval.py aborted on a CPU-load spike
+> and eval.py silently skipped it (harness bug, fixed: the guard now waits for quiet, retries, and returns
+> ERROR instead of ACCEPT if it cannot run; ab.py samples load as the min of 3 readings). Manual VRAM guard
+> (arenawarm best vs litwarm, 4 sessions): Session -0.20% Z -0.07 (neutral, noisy se 2.7%), but
+> **VRAM Decompress Literals 54.5 -> 59.4 ms (+9%, Z ~4)**. UPLOAD Literals 70.7 -> 61.7 ms. The warm
+> burst is not free: in VRAM, where the lines are already near, its waits are exposed rather than
+> overlapping the Huffman table init. UPLOAD Literals (61.7) is now level with VRAM (59.4). Accept
+> stands (UPLOAD target, VRAM session neutral). Follow-up: overlap/cheapen the literals warm (defer
+> its waits past the table init, fewer loads per lane) to win back the VRAM cost.

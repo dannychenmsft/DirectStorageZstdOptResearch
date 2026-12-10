@@ -1,15 +1,15 @@
 {
- "iterations": 79,
+ "iterations": 80,
  "accepts": 30,
  "last": {
-  "id": "exp-2-litseqoverlap-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 23.544,
-  "upload_z": 18.82,
-  "time": "2026-12-10T00:03:36"
+  "id": "exp-4-exseq-grpsched-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 0.144,
+  "upload_z": 0.12,
+  "time": "2026-12-10T00:05:39"
  },
- "best_commit": "f0e8a36",
+ "best_commit": "5c445b3",
  "queue": [
-  "exp-4-exseq-grpsched-v1"
+  "exp-1-hufpair-v1"
  ]
 }

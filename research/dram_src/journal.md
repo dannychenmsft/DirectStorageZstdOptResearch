@@ -1874,3 +1874,20 @@ Note: ExecuteSequences at rep b128 has ~2-3% between-session se (tail-frame boun
 UPLOAD session 90.8->77.4 ms (+17.1%, Z 12.5), VRAM 86.4->77.6 (+11.3%). Byte-exact gate 9/9.
 The FseArena barrier moved into the pre-Literals barrier batch serialised even TIMESTAMPS=0 builds, so the win applies to production builds, not just profiled ones. The DUMMY profiling barrier is now opt-in (ZSTDGPU_PROFILE_SERIALIZE_PASSES=1).
 MEASUREMENT NOTE: from here on, per-pass Literals/Sequences times are overlapped (Sequences scope ~0.3 ms, Literals scope ~44 ms = both). Judge Literals/Sequences proposals on Session / source passes; for per-pass diagnosis, build with ZSTDGPU_PROFILE_SERIALIZE_PASSES=1.
+
+## exp-4-exseq-grpsched-v1 — ExecuteSequences: precompute the greedy group schedule per batch (parallel over lanes), so the serial group loop drops its ballot/ctz/readlane/64-bit DPP OR chain  [REJECT]
+
+- time 2026-12-10T00:05:39, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `5c445b3`
+- hypothesis: Dispatch order is moot: ExecuteSequences is one 64-thread group per frame, so all 128 frame waves at b128 are resident at once and the batch max is the slowest frame regardless of order; the per-batch max is also not a single outlier (2nd-5th largest frames are close). The cost model over the critical frames (25 batches: 91.1K groups at ~210 ns + 81K fallback chunks at ~120 ns = 28.8 ms, matching the measured ~29 ms) shows ~90 ns of exposed, loop-carried metadata per fused group, which is ALU/DPP latency, not memory, so deepening the pipeline (needs memory > ALU per group) is unlikely to help. The ownerwalk-v1 rejection confirms the per-group metadata chain is on the critical path. Moving the group-boundary search and the starts-mask construction off that chain should cut ExecuteSequences.
+- verdict: **REJECT** — UPLOAD source passes +0.14% Z 0.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.90%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 78.3 | 77.6 | +0.90% | 1.18% | 0.8 |
+| UPLOAD Stage 2 | 75.8 | 75.1 | +0.89% | 1.12% | 0.8 |
+| UPLOAD Source passes | 49.7 | 49.7 | +0.14% | 1.16% | 0.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 44.8 | 44.7 | +0.22% | 1.18% | 0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 28.6 | 27.9 | +2.20% | 1.42% | 1.5 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | +0.89% | 3.46% | 0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +0.86% | 2.97% | 0.3 |
+| VRAM Session | 93.3 | 83.1 | +11.41% | 3.96% | 2.6 |

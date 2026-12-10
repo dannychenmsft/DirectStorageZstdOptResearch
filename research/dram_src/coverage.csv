@@ -78,3 +78,4 @@ exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress L
 exp-1-hufstatetable-v1,,,ERROR,
 exp-1-hufstatetable-v1,instr,InitHuffmanTableAndDecompressLiterals (Decompress Literals),ACCEPT,1.715
 exp-2-litseqoverlap-v1,launch-shape / cross-pass concurrency,stage2: Decompress Literals + Decompress Sequences,ACCEPT,23.544
+exp-4-exseq-grpsched-v1,alu,execute-sequences,REJECT,0.144

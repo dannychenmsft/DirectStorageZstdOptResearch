@@ -4142,6 +4142,40 @@ static inline uint32_t zstdgpu_Backward_BitBuffer_V0_GetMaybePreloaded(ZSTDGPU_P
     return zstdgpu_Backward_BitBuffer_V0_GetNoRefill(inoutBuffer, bitcnt);
 }
 
+// Literal and match length code tables: extra bits are low 5 bits, rest are baseline.
+// It could be better/simpler to not bitpack (use uint32_t2), but the LLVM-SROA pass in DXC might split that up; a single load is desired.
+static inline uint32_t zstdgpu_SeqLLenExtraBitsAndBaseline(uint32_t symbolLLen)
+{
+    static const uint32_t SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[36] =
+    {
+            0 << 5 |  0,     1 << 5 |  0,     2 << 5 |  0,     3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,
+            8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,    11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,
+           16 << 5 |  1,    18 << 5 |  1,    20 << 5 |  1,    22 << 5 |  1,    24 << 5 |  2,    28 << 5 |  2,    32 << 5 |  3,    40 << 5 |  3,
+           48 << 5 |  4,    64 << 5 |  6,   128 << 5 |  7,   256 << 5 |  8,   512 << 5 |  9,  1024 << 5 | 10,  2048 << 5 | 11,  4096 << 5 | 12,
+         8192 << 5 | 13, 16384 << 5 | 14, 32768 << 5 | 15, 65536 << 5 | 16
+    };
+
+    ZSTDGPU_ASSERT(symbolLLen < 36);
+    return SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[symbolLLen];
+}
+
+static inline uint32_t zstdgpu_SeqMLenExtraBitsAndBaseline(uint32_t symbolMLen)
+{
+    static const uint32_t SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[53] =
+    {
+            3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,     8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,
+           11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,    16 << 5 |  0,    17 << 5 |  0,    18 << 5 |  0,
+           19 << 5 |  0,    20 << 5 |  0,    21 << 5 |  0,    22 << 5 |  0,    23 << 5 |  0,    24 << 5 |  0,    25 << 5 |  0,    26 << 5 |  0,
+           27 << 5 |  0,    28 << 5 |  0,    29 << 5 |  0,    30 << 5 |  0,    31 << 5 |  0,    32 << 5 |  0,    33 << 5 |  0,    34 << 5 |  0,
+           35 << 5 |  1,    37 << 5 |  1,    39 << 5 |  1,    41 << 5 |  1,    43 << 5 |  2,    47 << 5 |  2,    51 << 5 |  3,    59 << 5 |  3,
+           67 << 5 |  4,    83 << 5 |  4,    99 << 5 |  5,   131 << 5 |  7,   259 << 5 |  8,   515 << 5 |  9,  1027 << 5 | 10,  2051 << 5 | 11,
+         4099 << 5 | 12,  8195 << 5 | 13, 16387 << 5 | 14, 32771 << 5 | 15, 65539 << 5 | 16
+    };
+
+    ZSTDGPU_ASSERT(symbolMLen < 53);
+    return SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[symbolMLen];
+}
+
 // With `preloaded`, refills take their dword from `nextDword` (see `zstdgpu_Backward_BitBuffer_V0_RefillPreloaded`).
 static void zstdgpu_ReadSeqBitsAndDecompress(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) bitBuffer,
                                              ZSTDGPU_PARAM_IN(uint32_t) symbolLLen,
@@ -4155,35 +4189,13 @@ static void zstdgpu_ReadSeqBitsAndDecompress(ZSTDGPU_PARAM_INOUT(zstdgpu_Backwar
                                              uint32_t nextDwordFor,
                                              bool preloaded)
 {
-    // Extra bits are low 5 bits, rest are baseline.
-    // It could be better/simpler to not bitpack (use uint32_t2), but the LLVM-SROA pass in DXC might split that up; a single load is desired.
-    static const uint32_t SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[36] =
-    {
-            0 << 5 |  0,     1 << 5 |  0,     2 << 5 |  0,     3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,
-            8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,    11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,
-           16 << 5 |  1,    18 << 5 |  1,    20 << 5 |  1,    22 << 5 |  1,    24 << 5 |  2,    28 << 5 |  2,    32 << 5 |  3,    40 << 5 |  3,
-           48 << 5 |  4,    64 << 5 |  6,   128 << 5 |  7,   256 << 5 |  8,   512 << 5 |  9,  1024 << 5 | 10,  2048 << 5 | 11,  4096 << 5 | 12,
-         8192 << 5 | 13, 16384 << 5 | 14, 32768 << 5 | 15, 65536 << 5 | 16
-    };
-
-    static const uint32_t SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[53] =
-    {
-            3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,     8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,
-           11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,    16 << 5 |  0,    17 << 5 |  0,    18 << 5 |  0,
-           19 << 5 |  0,    20 << 5 |  0,    21 << 5 |  0,    22 << 5 |  0,    23 << 5 |  0,    24 << 5 |  0,    25 << 5 |  0,    26 << 5 |  0,
-           27 << 5 |  0,    28 << 5 |  0,    29 << 5 |  0,    30 << 5 |  0,    31 << 5 |  0,    32 << 5 |  0,    33 << 5 |  0,    34 << 5 |  0,
-           35 << 5 |  1,    37 << 5 |  1,    39 << 5 |  1,    41 << 5 |  1,    43 << 5 |  2,    47 << 5 |  2,    51 << 5 |  3,    59 << 5 |  3,
-           67 << 5 |  4,    83 << 5 |  4,    99 << 5 |  5,   131 << 5 |  7,   259 << 5 |  8,   515 << 5 |  9,  1027 << 5 | 10,  2051 << 5 | 11,
-         4099 << 5 | 12,  8195 << 5 | 13, 16387 << 5 | 14, 32771 << 5 | 15, 65539 << 5 | 16
-    };
-
     ZSTDGPU_ASSERT(symbolLLen < 36);
     ZSTDGPU_ASSERT(symbolMLen < 53);
     ZSTDGPU_ASSERT(symbolOffs <= (kzstdgpu_SeqOffset_Encoded_BitBase - 1));
     const uint32_t symbolOffs_Clamped = zstdgpu_MinU32(symbolOffs, kzstdgpu_SeqOffset_Encoded_BitBase - 1);
 
-    const uint32_t llenInfo = SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[symbolLLen];
-    const uint32_t mlenInfo = SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[symbolMLen];
+    const uint32_t llenInfo = zstdgpu_SeqLLenExtraBitsAndBaseline(symbolLLen);
+    const uint32_t mlenInfo = zstdgpu_SeqMLenExtraBitsAndBaseline(symbolMLen);
     const uint32_t bitcntLLen = llenInfo & 31;
     const uint32_t bitcntOffs = symbolOffs_Clamped;
     const uint32_t bitcntMLen = mlenInfo & 31;
@@ -4272,6 +4284,141 @@ static void zstdgpu_ReadExtraBitsAndUpdateState(ZSTDGPU_PARAM_INOUT(zstdgpu_Back
     zstdgpu_ReadExtraBitsAndUpdateState(bitBuffer, fseElemLLen, fseElemOffs, fseElemMLen, stateLLen, stateOffs, stateMLen, 0u, 0u, false);
 }
 
+// Backward bit reader of the LdsOutCache sequences kernel. The stream's unread bits are the buffer's bits below `bitpos`
+// (bit `8 * i + j` is bit `j` of byte `i`). Each sequence reads a 64-bit window of the next bits, funnel-shifted out of
+// the dword holding `bitpos` and the two below it, with one load issued next to the FSE table reads, so a sequence whose extra bits and
+// state bits fit in 64 bits is read with no refill checks and no further loads. A valid stream never consumes the bits
+// below its segment, so they are not masked off.
+typedef struct zstdgpu_Backward_SeqBitReader
+{
+    ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer;
+
+    uint32_t bitpos;
+} zstdgpu_Backward_SeqBitReader;
+
+static inline void zstdgpu_Backward_SeqBitReader_InitWithSegment(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) outReader, ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment)
+{
+    const uint32_t datasz = segment.offs + segment.size;
+    const uint32_t lastByteOffset = (datasz - 1u) & ~3u;
+
+    // Drop the bytes past the segment end, then the end marker (the highest set bit) and the zeros above it.
+    const uint32_t bitcnt = (datasz & 3u) << 3u;
+    const uint32_t bitmsk = bitcnt != 0u ? (1u << bitcnt) - 1u : ~0u;
+    const uint32_t lastDword = zstdgpu_ByteOffsetLoadU32(buffer, lastByteOffset) & bitmsk;
+
+    outReader.buffer = buffer;
+    outReader.bitpos = (lastByteOffset << 3u) + (zstdgpu_FindFirstBitHiU32_Nonzero(lastDword) & 31u);
+}
+
+// The byte offset of the dword holding bit `bitpos`, the lowest dword the reader has started on.
+static inline uint32_t zstdgpu_Backward_SeqBitReader_LastByteOffset(ZSTDGPU_PARAM_IN(zstdgpu_Backward_SeqBitReader) reader)
+{
+    return (reader.bitpos >> 5u) << 2u;
+}
+
+// Consumes `bitcnt` bits; a corrupt stream asking for more bits than are left stops at the start of the buffer.
+static inline void zstdgpu_Backward_SeqBitReader_Skip(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) reader, uint32_t bitcnt)
+{
+    reader.bitpos = zstdgpu_MaxU32(reader.bitpos, bitcnt) - bitcnt;
+}
+
+// The next 64 bits of the stream, the first one in bit 63. The load covers the dword holding bit `bitpos` and the two
+// below it; its address is clamped into the buffer, where a valid stream has no bits left (no segment starts within the
+// buffer's first 8 bytes).
+static inline uint64_t zstdgpu_Backward_SeqBitReader_LoadWindow(ZSTDGPU_PARAM_IN(zstdgpu_Backward_SeqBitReader) reader)
+{
+    const uint32_t byteOffset = zstdgpu_MaxU32(zstdgpu_Backward_SeqBitReader_LastByteOffset(reader), 8u) - 8u;
+#ifdef __hlsl_dx_compiler
+    const uint3 dwords = reader.buffer.Load3(byteOffset);
+#else
+    const uint32_t *dwords3 = reinterpret_cast<const uint32_t *>(reinterpret_cast<const char *>(reader.buffer) + byteOffset);
+    const struct { uint32_t x, y, z; } dwords = { dwords3[0], dwords3[1], dwords3[2] };
+#endif
+    const uint32_t shift = reader.bitpos & 31u;
+    const uint32_t hi = (uint32_t)((((uint64_t)dwords.z << 32u) | dwords.y) >> shift);
+    const uint32_t lo = (uint32_t)((((uint64_t)dwords.y << 32u) | dwords.x) >> shift);
+    return ((uint64_t)hi << 32u) | lo;
+}
+
+// The initial FSE states, read LLen first.
+static inline void zstdgpu_Backward_SeqBitReader_ReadInitialStates(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) reader,
+                                                                   uint32_t bitcntLLen,
+                                                                   uint32_t bitcntOffs,
+                                                                   uint32_t bitcntMLen,
+                                                                   ZSTDGPU_PARAM_INOUT(uint32_t) stateLLen,
+                                                                   ZSTDGPU_PARAM_INOUT(uint32_t) stateOffs,
+                                                                   ZSTDGPU_PARAM_INOUT(uint32_t) stateMLen)
+{
+    // Accuracy logs are at most 9, so the three states take at most 27 bits.
+    const uint32_t bitcnt = bitcntLLen + bitcntOffs + bitcntMLen;
+    const uint32_t bits = (uint32_t)(zstdgpu_Backward_SeqBitReader_LoadWindow(reader) >> ((64u - bitcnt) & 63u));
+
+    stateMLen = bits & ((1u << bitcntMLen) - 1u);
+    stateOffs = (bits >> bitcntMLen) & ((1u << bitcntOffs) - 1u);
+    stateLLen = (bits >> (bitcntMLen + bitcntOffs)) & ((1u << bitcntLLen) - 1u);
+
+    zstdgpu_Backward_SeqBitReader_Skip(reader, bitcnt);
+}
+
+// One sequence: `zstdgpu_ReadSeqBitsAndDecompress`, then `zstdgpu_ReadExtraBitsAndUpdateState`, read from `window`
+// (`zstdgpu_Backward_SeqBitReader_LoadWindow`, loaded before the FSE table reads). The states are read for the last
+// sequence too, which has no state bits: they are never used.
+static void zstdgpu_Backward_SeqBitReader_ReadSequence(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_SeqBitReader) reader,
+                                                       uint64_t window,
+                                                       uint32_t fseElemLLen,
+                                                       uint32_t fseElemOffs,
+                                                       uint32_t fseElemMLen,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) outLLen,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) outOffs,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) outMLen,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) stateLLen,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) stateOffs,
+                                                       ZSTDGPU_PARAM_INOUT(uint32_t) stateMLen)
+{
+    ZSTDGPU_ASSERT(zstdgpu_FseElem_Symbol(fseElemOffs) <= (kzstdgpu_SeqOffset_Encoded_BitBase - 1));
+    const uint32_t bitcntOffs = zstdgpu_MinU32(zstdgpu_FseElem_Symbol(fseElemOffs), kzstdgpu_SeqOffset_Encoded_BitBase - 1);
+    const uint32_t llenInfo = zstdgpu_SeqLLenExtraBitsAndBaseline(zstdgpu_FseElem_Symbol(fseElemLLen));
+    const uint32_t mlenInfo = zstdgpu_SeqMLenExtraBitsAndBaseline(zstdgpu_FseElem_Symbol(fseElemMLen));
+    const uint32_t bitcntLLen = llenInfo & 31u;
+    const uint32_t bitcntMLen = mlenInfo & 31u;
+
+    // Offs extra bits (at most 28) lead the window, then MLen and LLen extra bits (at most 16 each).
+    const uint32_t bitsOffs = ((uint32_t)(window >> 32u) >> ((32u - bitcntOffs) & 31u)) & ((1u << bitcntOffs) - 1u);
+    const uint32_t bitcntValues = bitcntOffs + bitcntMLen + bitcntLLen;
+    const uint32_t bitsMLenLLen = (uint32_t)(window >> ((64u - bitcntValues) & 63u));
+    const uint32_t bitsLLen = bitsMLenLLen & ((1u << bitcntLLen) - 1u);
+    const uint32_t bitsMLen = (bitsMLenLLen >> bitcntLLen) & ((1u << bitcntMLen) - 1u);
+
+    outOffs = (1u << bitcntOffs) + bitsOffs;
+    outMLen = (mlenInfo >> 5) + bitsMLen;
+    outLLen = (llenInfo >> 5) + bitsLLen;
+
+    // The state bits (at most 26) follow. Rarely (a sequence reads up to 86 bits) they end past the window, and are
+    // read from a window of their own, with its own load.
+    const uint32_t restbitcntLLen = zstdgpu_FseElem_Bitcnt(fseElemLLen);
+    const uint32_t restbitcntMLen = zstdgpu_FseElem_Bitcnt(fseElemMLen);
+    const uint32_t restbitcntOffs = zstdgpu_FseElem_Bitcnt(fseElemOffs);
+    const uint32_t restbitcnt = restbitcntLLen + restbitcntMLen + restbitcntOffs;
+    const uint32_t bitcnt = bitcntValues + restbitcnt;
+
+    uint32_t restBits = (uint32_t)(window >> ((64u - bitcnt) & 63u));
+    ZSTDGPU_BRANCH if (bitcnt > 64u)
+    {
+        zstdgpu_Backward_SeqBitReader restReader = reader;
+        zstdgpu_Backward_SeqBitReader_Skip(restReader, bitcntValues);
+        restBits = (uint32_t)(zstdgpu_Backward_SeqBitReader_LoadWindow(restReader) >> ((64u - restbitcnt) & 63u));
+    }
+
+    const uint32_t restOffs = restBits & ((1u << restbitcntOffs) - 1u);
+    const uint32_t restMLen = (restBits >> restbitcntOffs) & ((1u << restbitcntMLen) - 1u);
+    const uint32_t restLLen = (restBits >> (restbitcntOffs + restbitcntMLen)) & ((1u << restbitcntLLen) - 1u);
+
+    stateLLen = zstdgpu_FseElem_NState(fseElemLLen) + restLLen;
+    stateMLen = zstdgpu_FseElem_NState(fseElemMLen) + restMLen;
+    stateOffs = zstdgpu_FseElem_NState(fseElemOffs) + restOffs;
+
+    zstdgpu_Backward_SeqBitReader_Skip(reader, bitcnt);
+}
 /**
  *  A sequence stream with no sequences belongs to an "entropy only" block -- one that sits before
  *  the decoded window and was parsed solely so the entropy tables it defines are available to
@@ -5014,10 +5161,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     #   error `ZSTDGPU_BACKWARD_BITBUF` must not be defined.
     #endif
 
-    zstdgpu_Backward_BitBuffer_V0 bitBuffer;
-    #define ZSTDGPU_BACKWARD_BITBUF(method) zstdgpu_Backward_BitBuffer_V0_##method
+    zstdgpu_Backward_SeqBitReader bitBuffer;
+    #define ZSTDGPU_BACKWARD_BITBUF(method) zstdgpu_Backward_SeqBitReader_##method
 
-    //zstdgpu_Backward_CmpBitBuffer bitBuffer;
     ZSTDGPU_BACKWARD_BITBUF(InitWithSegment)(bitBuffer, srt.inCompressedData, seqRef.src);
 
     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
@@ -5047,11 +5193,8 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         const uint32_t initBitcntOffs = srt.inFseInfos[seqRef.fseOffs].fseProbCountAndAccuracyLog2 >> 8;
         const uint32_t initBitcntMLen = srt.inFseInfos[seqRef.fseMLen].fseProbCountAndAccuracyLog2 >> 8;
 
-        ZSTDGPU_BACKWARD_BITBUF(Refill)(bitBuffer, initBitcntLLen + initBitcntOffs + initBitcntMLen);
-
-        uint32_t stateLLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntLLen);
-        uint32_t stateOffs = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntOffs);
-        uint32_t stateMLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntMLen);
+        uint32_t stateLLen, stateOffs, stateMLen;
+        ZSTDGPU_BACKWARD_BITBUF(ReadInitialStates)(bitBuffer, initBitcntLLen, initBitcntOffs, initBitcntMLen, stateLLen, stateOffs, stateMLen);
 
         const uint32_t storeCacheThreadOffset = seqStreamIdxInGroup * cacheDwordsPerStream;
 
@@ -5067,7 +5210,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         // byte the last round warmed for the lane's stream, which is read backwards down to `refillFloor`. A round
         // spans `refillWarmSpan` bytes per stream; the warm before decoding stands in for the first one.
         const uint32_t refillFloor = seqRef.src.offs & ~3u;
-        uint32_t refillWarmLow = bitBuffer.lastByteOffset - refillFloor >= refillWarmSpan ? bitBuffer.lastByteOffset - refillWarmSpan : refillFloor;
+        uint32_t refillWarmLow = ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) - refillFloor >= refillWarmSpan ? ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) - refillWarmSpan : refillFloor;
         uint32_t refillWarmAcc = 0;
 #endif
 
@@ -5080,10 +5223,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             for (; seqIdx < seqIdxBatchEnd; )
             {
                 // Each thread walks its stream serially, so a refill waiting on its own load is a full round trip.
-                // The dword the sequence's first refill needs is loaded here, next to the table lookups, and is waited
-                // on with them (see `zstdgpu_Backward_BitBuffer_V0_RefillPreloaded`).
-                const uint32_t nextDword = zstdgpu_ByteOffsetLoadU32(bitBuffer.buffer, zstdgpu_Backward_BitBuffer_V0_NextRefillByteOffset(bitBuffer));
-                const uint32_t nextDwordFor = bitBuffer.lastByteOffset;
+                // The sequence's 64-bit window is loaded here, next to the table lookups, and is waited on with them:
+                // it holds all the bits of every sequence of at most 64 bits.
+                const uint64_t window = ZSTDGPU_BACKWARD_BITBUF(LoadWindow)(bitBuffer);
 
                 stateLLen = ZSTDGPU_FSE_TABLE_INDEX(startLLen, stateLLen);
                 stateOffs = ZSTDGPU_FSE_TABLE_INDEX(startOffs, stateOffs);
@@ -5094,13 +5236,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const uint32_t fseElemMLen = ZSTDGPU_FSE_TABLE_ELEM(stateMLen);
 
                 uint32_t llen = 0, offs = 0, mlen = 0;
-                zstdgpu_ReadSeqBitsAndDecompress(
-                    bitBuffer,
-                    zstdgpu_FseElem_Symbol(fseElemLLen),
-                    zstdgpu_FseElem_Symbol(fseElemOffs),
-                    zstdgpu_FseElem_Symbol(fseElemMLen),
-                    llen, offs, mlen, false, nextDword, nextDwordFor, true
-                );
+                ZSTDGPU_BACKWARD_BITBUF(ReadSequence)(bitBuffer, window, fseElemLLen, fseElemOffs, fseElemMLen, llen, offs, mlen, stateLLen, stateOffs, stateMLen);
                 offs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, offs, llen);
 
                 totalMLen += mlen;
@@ -5113,10 +5249,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 zstdgpu_LdsStoreU32(GS_MLenCache + storeCacheThreadOffset + seqIdxInCache, mlen);
                 zstdgpu_LdsStoreU32(GS_OffsCache + storeCacheThreadOffset + seqIdxInCache, offs);
 
-                if (++seqIdx < seqIdxEnd)
-                {
-                    zstdgpu_ReadExtraBitsAndUpdateState(bitBuffer, fseElemLLen, fseElemOffs, fseElemMLen, stateLLen, stateOffs, stateMLen, nextDword, nextDwordFor, true);
-                }
+                ++seqIdx;
             }
 
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressSequences_WarmSrc
@@ -5127,7 +5260,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             // stream. The wave then waits for a single round trip per round, after the flush below, rather than for one
             // per line crossed by any of its streams. Every load reads bytes of the segment of the stream it warms.
             const bool refillWarmRound = WaveActiveAnyTrue(seqIdx < seqIdxEnd && refillWarmLow > refillFloor &&
-                                                           bitBuffer.lastByteOffset < refillWarmLow + cacheDwordsPerStream * kzstdgpu_SeqRefillWarmMarginBytesPerSeq);
+                                                           ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) < refillWarmLow + cacheDwordsPerStream * kzstdgpu_SeqRefillWarmMarginBytesPerSeq);
             uint32_t refillWarmLines[kzstdgpu_SeqRefillWarmLinesPerLane];
             [unroll] for (uint32_t k = 0; k < kzstdgpu_SeqRefillWarmLinesPerLane; ++k)
                 refillWarmLines[k] = 0u;
@@ -5136,7 +5269,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const uint32_t lanesPerStream = laneCnt / streamsPerWave;
                 const uint32_t warmStream = laneIdx % streamsPerWave;
                 const uint32_t warmPart = laneIdx / streamsPerWave;
-                const uint32_t warmTop = seqIdx < seqIdxEnd ? bitBuffer.lastByteOffset : refillFloor;
+                const uint32_t warmTop = seqIdx < seqIdxEnd ? ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) : refillFloor;
                 uint32_t laneTop = 0u, laneFloor = 0u;
                 for (uint32_t s = 0; s < streamsPerWave; ++s)
                 {
@@ -5150,7 +5283,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                     const uint32_t back = (1u + warmPart + lanesPerStream * k) << kzstdgpu_WarmLineShift;
                     refillWarmLines[k] = zstdgpu_ByteOffsetLoadU32(bitBuffer.buffer, laneTop - laneFloor >= back ? laneTop - back : laneFloor);
                 }
-                refillWarmLow = bitBuffer.lastByteOffset - refillFloor >= refillWarmSpan ? bitBuffer.lastByteOffset - refillWarmSpan : refillFloor;
+                refillWarmLow = ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) - refillFloor >= refillWarmSpan ? ZSTDGPU_BACKWARD_BITBUF(LastByteOffset)(bitBuffer) - refillWarmSpan : refillFloor;
             }
 #endif
 

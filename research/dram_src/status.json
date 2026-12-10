@@ -1,15 +1,13 @@
 {
- "iterations": 71,
- "accepts": 25,
+ "iterations": 72,
+ "accepts": 26,
  "last": {
-  "id": "exp-2-arena32-v1",
+  "id": "exp-4-exseq-meta-v1",
   "verdict": "ACCEPT",
-  "upload_speedup_pct": 10.62,
-  "upload_z": 9.61,
-  "time": "2026-12-09T23:32:03"
+  "upload_speedup_pct": 0.399,
+  "upload_z": 0.93,
+  "time": "2026-12-09T23:37:10"
  },
- "best_commit": "2989cbf",
- "queue": [
-  "exp-4-exseq-meta-v1"
- ]
+ "best_commit": "39c2e64",
+ "queue": []
 }

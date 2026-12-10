@@ -70,3 +70,4 @@ exp-2-arena16-v1,dispatch-shape,decompress-sequences,ACCEPT,10.376
 exp-1-seqcachexor-v1,instr-reduction,decompress-sequences,ACCEPT,3.856
 exp-3-seqelem-v1,instr-reduction,decompress-sequences,ACCEPT,10.447
 exp-2-arena32-v1,dispatch-shape,decompress-sequences,ACCEPT,10.62
+exp-4-exseq-meta-v1,alu,execute-sequences,ACCEPT,0.399

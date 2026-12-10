@@ -1726,3 +1726,21 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 - rep b512: UPLOAD session 42.8->41.8 (0.975, se 0.028), VRAM 44.0->41.8 (0.957, se 0.06); Sequences -6%/-10%. No regression from the extra table builds.
 - rep b32: UPLOAD 316.0->290.5 (0.919), VRAM 308.4->288.4 (0.935); Sequences -14.5%/-13.6%.
 - lat_list b12: UPLOAD 495.6->490.2 (0.990), VRAM 484.1->486.1 (1.004); Sequences -3.0%/-1.8%; neutral session.
+
+## exp-4-exseq-meta-v1 — ExecuteSequences group metadata: per-batch fit threshold + single 64-bit starts reduction (no s_nop hazards)  [ACCEPT]
+
+- time 2026-12-09T23:37:10, explorer `exp-4`, class `alu`, stage `execute-sequences`, on best `9636eda`
+- hypothesis: After pipe-v1 the group loop is bound by the serial metadata chain A (one wave per frame, so every ALU dependency stall is exposed; A > M, since pre-group pair round trips averaged ~165 ns, which bounds M). Two parts of that chain are cut: (1) the fit test (lane>=k && !(lane<batchCnt && rel<=64 && offs>=rel && dstBase+end<=dstEnd), ~26 VALU/SALU ops with depctr stalls) becomes one v_cmp per group against a threshold precomputed once per batch; (2) the starts mask was two serial 32-bit WaveActiveBitOr DPP chains (hi in a branch for groups >32 B), each with 6x s_nop 6 hazard padding; one 64-bit reduction interleaves the lo/hi halves so each DPP step hides the other half's hazard: zero s_nop.
+- verdict: **ACCEPT** — pass-level: Stage 2 :: ExecuteSequences (us) +17.38% Z 10.3; source passes +0.40% Z 0.9, session +5.43%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 102.1 | 96.9 | +5.43% | 0.75% | 6.9 |
+| UPLOAD Stage 2 | 99.5 | 94.3 | +5.52% | 0.65% | 8.0 |
+| UPLOAD Source passes | 68.5 | 68.2 | +0.40% | 0.43% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Sequences | 50.5 | 50.6 | -0.09% | 0.24% | -0.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 33.7 | 28.7 | +17.38% | 1.43% | 10.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.1 | 13.1 | +0.36% | 0.66% | 0.5 |
+| UPLOAD Stage 1 | 1.8 | 1.8 | +1.59% | 4.54% | 0.3 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.19% | 3.81% | 0.3 |
+| VRAM Session | 101.3 | 94.5 | +7.09% | 1.07% | 6.2 |

@@ -4575,6 +4575,17 @@ static inline uint32_t zstdgpu_SeqLengthsInfo(uint32_t arenaElemLLen, uint32_t a
     return (arenaElemMLen & 0xff0000ffu) | (((arenaElemLLen << 16u) | (arenaElemLLen >> 16u)) & 0x00ffff00u);
 }
 
+// With `kzstdgpu_DecompressSequences_LdsDecode`, the index of the k-th sequence of a decode phase in the offset cache
+// (before the swizzle): the next one's, modulo the cache size (a power of 2), rather than its own. The decode step
+// resolves the offset of the sequence the previous step decoded: it then caches that offset and the lengths of its own
+// sequence at one index. The first step of a phase caches the offset of no sequence at index 0, that of the phase's
+// last sequence if it fills the cache: that sequence's offset, cached after the loop, overwrites it.
+static inline uint32_t zstdgpu_SeqOffsCacheIdx(uint32_t seqIdxInPhase, uint32_t cacheDwordsPerStream)
+{
+    ZSTDGPU_ASSERT(0u == (cacheDwordsPerStream & (cacheDwordsPerStream - 1u)) && seqIdxInPhase < cacheDwordsPerStream);
+    return (seqIdxInPhase + 1u) & (cacheDwordsPerStream - 1u);
+}
+
 // 1 if the literal length of a `zstdgpu_SeqLengthsInfo` is not 0, else 0.
 static inline uint32_t zstdgpu_SeqLengthsInfo_LLenIsNotZero(uint32_t info)
 {
@@ -5652,7 +5663,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             // phase's last sequence overwrites or the flush never reads, so the step needs no branch.
 #if kzstdgpu_DecompressSequences_LdsDecode
             // The pending lengths are their extra bits and `zstdgpu_SeqLengthsInfo` (see `ReadSequence`); the flush decodes
-            // them and sums the match lengths. This info marks a literal length that is not 0.
+            // them and sums the match lengths. This info marks a literal length that is not 0. Here a step caches only the
+            // offset of the previous sequence, and the lengths of its own once decoded, all at the step's index (see
+            // `zstdgpu_SeqOffsCacheIdx`): the first step's offset lands in the slot of the phase's last sequence.
             uint32_t pendLLen = 0u, pendOffs = 1u, pendMLen = 1u << 15u;
 #else
             uint32_t pendLLen = 1u, pendOffs = 1u, pendMLen = 0u;
@@ -5682,19 +5695,21 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const uint32_t tableElemOffs = ZSTDGPU_SEQ_TABLE_LOAD(stateOffs);
                 const uint32_t tableElemMLen = ZSTDGPU_SEQ_TABLE_LOAD(stateMLen);
 
-                {
 #if kzstdgpu_DecompressSequences_LdsDecode
-                    pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(offset1, offset2, offset3, pendOffs, zstdgpu_SeqLengthsInfo_LLenIsNotZero(pendMLen));
+                const uint32_t idxInCache = storeCacheThreadOffset + (seqIdxInBatch ^ storeCacheSwizzle);
+                pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming_MaskSelect(offset1, offset2, offset3, pendOffs, zstdgpu_SeqLengthsInfo_LLenIsNotZero(pendMLen));
+                const uint32_t resolvedOffs = pendOffs;
 #else
+                {
                     pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, pendOffs, pendLLen);
                     totalMLen += pendMLen;
-#endif
 
                     const uint32_t pendIdxInCache = storeCacheThreadOffset + (zstdgpu_MinU32(seqIdxInBatch - 1u, cacheDwordsPerStream - 1u) ^ storeCacheSwizzle);
                     zstdgpu_LdsStoreU32(GS_LLenCache + pendIdxInCache, pendLLen);
                     zstdgpu_LdsStoreU32(GS_MLenCache + pendIdxInCache, pendMLen);
                     zstdgpu_LdsStoreU32(GS_OffsCache + pendIdxInCache, pendOffs);
                 }
+#endif
 
                 const uint64_t window = ZSTDGPU_BACKWARD_BITBUF(WindowFromDwords)(bitBuffer, windowDwords);
                 const uint32_t windowBelow = ZSTDGPU_BACKWARD_BITBUF(WindowBelowFromDwords)(bitBuffer, windowDwords);
@@ -5703,20 +5718,26 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 const zstdgpu_SeqTableElem elemMLen = ZSTDGPU_SEQ_TABLE_ELEM(tableElemMLen, 2u);
 
                 ZSTDGPU_BACKWARD_BITBUF(ReadSequence)(bitBuffer, window, windowBelow, elemLLen, elemOffs, elemMLen, pendLLen, pendOffs, pendMLen, stateLLen, stateOffs, stateMLen);
+#if kzstdgpu_DecompressSequences_LdsDecode
+                zstdgpu_LdsStoreU32(GS_LLenCache + idxInCache, pendLLen);
+                zstdgpu_LdsStoreU32(GS_MLenCache + idxInCache, pendMLen);
+                zstdgpu_LdsStoreU32(GS_OffsCache + idxInCache, resolvedOffs);
+#endif
             }
             if (seqCntInPhase != 0u)
             {
 #if kzstdgpu_DecompressSequences_LdsDecode
                 pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, pendOffs, zstdgpu_SeqLengthsInfo_LLenIsNotZero(pendMLen));
+                zstdgpu_LdsStoreU32(GS_OffsCache + storeCacheThreadOffset + (zstdgpu_SeqOffsCacheIdx(seqCntInPhase - 1u, cacheDwordsPerStream) ^ storeCacheSwizzle), pendOffs);
 #else
                 pendOffs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, pendOffs, pendLLen);
                 totalMLen += pendMLen;
-#endif
 
                 const uint32_t pendIdxInCache = storeCacheThreadOffset + ((seqCntInPhase - 1u) ^ storeCacheSwizzle);
                 zstdgpu_LdsStoreU32(GS_LLenCache + pendIdxInCache, pendLLen);
                 zstdgpu_LdsStoreU32(GS_MLenCache + pendIdxInCache, pendMLen);
                 zstdgpu_LdsStoreU32(GS_OffsCache + pendIdxInCache, pendOffs);
+#endif
             }
             seqIdx = seqIdxBatchEnd;
 
@@ -5787,7 +5808,11 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                     const uint32_t llen = zstdgpu_LdsLoadU32(GS_LLenCache + srcOffset);
                     const uint32_t mlen = zstdgpu_LdsLoadU32(GS_MLenCache + srcOffset);
 #endif
+#if kzstdgpu_DecompressSequences_LdsDecode
+                    const uint32_t offs = zstdgpu_LdsLoadU32(GS_OffsCache + ZSTDGPU_INTENDED_MUL32(i * cacheDwordsPerStream) + (zstdgpu_SeqOffsCacheIdx(seqIdxToStore, cacheDwordsPerStream) ^ (i & kStoreCacheBankMask)));
+#else
                     const uint32_t offs = zstdgpu_LdsLoadU32(GS_OffsCache + srcOffset);
+#endif
 
                     srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, dstSeqIdx + seqIdxToStore)] = zstdgpu_SeqPackDword0(llen, mlen);
                     srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, dstSeqIdx + seqIdxToStore)] = zstdgpu_SeqPackDword1(mlen, offs);

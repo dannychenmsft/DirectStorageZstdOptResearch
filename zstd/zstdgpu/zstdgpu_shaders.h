@@ -3926,6 +3926,33 @@ static inline void zstdgpu_SampleHuffmanSymbolAndBitcnt(ZSTDGPU_PARAM_INOUT(uint
     bitcnt = symbolAndBitcnt & 0xffu;
 }
 
+// The 4 decodes of a whole output dword, see zstdgpu_HuffmanStream. The 4 table entries are consumed whole (see
+// zstdgpu_HuffmanStream_ConsumeEntry) and their symbols (bits [8, 16)) packed pairwise, so the dword is two byte permutes
+// and an OR.
+static inline uint32_t zstdgpu_DecodeHuffmanLiteralDword(ZSTDGPU_PARAM_INOUT(zstdgpu_HuffmanStream) stream,
+                                                         ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable)
+{
+    zstdgpu_HuffmanStream_Prefetch(stream);
+    zstdgpu_HuffmanStream_BeginWindow(stream);
+
+    const uint32_t entry0 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
+    zstdgpu_HuffmanStream_ConsumeEntry(stream, entry0);
+
+    const uint32_t entry1 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
+    zstdgpu_HuffmanStream_ConsumeEntry(stream, entry1);
+
+    const uint32_t entry2 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
+    zstdgpu_HuffmanStream_ConsumeEntry(stream, entry2);
+
+    const uint32_t entry3 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
+    zstdgpu_HuffmanStream_ConsumeEntry(stream, entry3);
+
+    zstdgpu_HuffmanStream_AdvanceEntries(stream);
+
+    return (((entry0 >> 8) & 0xffu) | (entry1 & 0xff00u)) |
+           ((((entry2 >> 8) & 0xffu) | (entry3 & 0xff00u)) << 16);
+}
+
 void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t) CompressedData,
                                                  ZSTDGPU_RO_BUFFER(zstdgpu_LitStreamInfo) LitRefs,
                                                  ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) DecompressedLiterals,
@@ -3983,38 +4010,25 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
             zstdgpu_HuffmanStream_Advance(stream);
         }
 
-        // Interior: whole dwords (4 decoded symbols each) written as coalesced 32-bit stores.
-        // The 4 table entries are consumed whole (see zstdgpu_HuffmanStream_ConsumeEntry) and their symbols (bits [8, 16))
-        // packed pairwise, so the dword is two byte permutes and an OR.
+        // Interior: whole dwords (4 decoded symbols each) written as coalesced 32-bit stores, four per iteration so the
+        // divergent loop test (exec mask save/restore) and the refill position publication are paid once per 16 decodes.
+        // The remainder (at most 3 dwords) skips publication; the stream publishes "done" right after the tail.
         uint32_t dwordIdx = dwordAlignedBeg >> 2;
         const uint32_t dwordIdxEnd = dwordAlignedEnd >> 2;
-        ZSTDGPU_LOOP for (; dwordIdx < dwordIdxEnd; ++dwordIdx)
+        ZSTDGPU_LOOP for (; dwordIdx + 3u < dwordIdxEnd; dwordIdx += 4u)
         {
-            zstdgpu_HuffmanStream_Prefetch(stream);
-            zstdgpu_HuffmanStream_BeginWindow(stream);
-
-            const uint32_t entry0 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
-            zstdgpu_HuffmanStream_ConsumeEntry(stream, entry0);
-
-            const uint32_t entry1 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
-            zstdgpu_HuffmanStream_ConsumeEntry(stream, entry1);
-
-            const uint32_t entry2 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
-            zstdgpu_HuffmanStream_ConsumeEntry(stream, entry2);
-
-            const uint32_t entry3 = zstdgpu_LdsLoadU32(GS_HuffmanTable + zstdgpu_HuffmanStream_Peek(stream));
-            zstdgpu_HuffmanStream_ConsumeEntry(stream, entry3);
-
-            const uint32_t dword = (((entry0 >> 8) & 0xffu) | (entry1 & 0xff00u)) |
-                                  ((((entry2 >> 8) & 0xffu) | (entry3 & 0xff00u)) << 16);
-
-            zstdgpu_HuffmanStream_AdvanceEntries(stream);
+            DecompressedLiteralsAsDwords[dwordIdx] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
+            DecompressedLiteralsAsDwords[dwordIdx + 1u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
+            DecompressedLiteralsAsDwords[dwordIdx + 2u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
+            DecompressedLiteralsAsDwords[dwordIdx + 3u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
 #if defined(__hlsl_dx_compiler) && kzstdgpu_DecompressLiterals_WarmSrc
             // Publishes the refill position to the warm waves, see `zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals`.
             zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, stream.lastByteOffset);
 #endif
-
-            DecompressedLiteralsAsDwords[dwordIdx] = dword;
+        }
+        ZSTDGPU_LOOP for (; dwordIdx < dwordIdxEnd; ++dwordIdx)
+        {
+            DecompressedLiteralsAsDwords[dwordIdx] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
         }
 
         // Tail bytes (up to 3) after the last dword-aligned output address

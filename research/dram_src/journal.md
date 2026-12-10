@@ -1426,3 +1426,26 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.20% | 0.82% | 0.2 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +8.50% | 4.96% | 1.6 |
 | VRAM Session | 197.0 | 197.5 | -0.26% | 0.51% | -0.5 |
+
+## exp-4-seq-fseprobspre-v1 — Decompress Sequences (arena, LdsOutCache): preload the probabilities of each building wave's first 12 FSE tables into LDS before the warm burst, so the table build overlaps the burst's source round trip instead of waiting for it (vector loads complete in order)  [REJECT]
+
+- time 2026-12-09T22:32:59, explorer `exp-4`, class `dep-chain`, stage `sequences-arena`, on best `4feed5f`
+- hypothesis: Sequences prologue source audit on 402f1f2 / d542a91. (1) The arena kernel decodes NO FSE description from source: Parse Compressed Blocks reads nbSeq, the modes byte, RLE bytes and the FSE descriptions (zstdgpu_ParseFseHeader) and writes FseInfos/FseProbs to VRAM scratch; predefined (0) and repeat (3) modes read no source. PCB already warms the sequences section. (2) Per group, the only source reads before the first decoded sequence are the warm burst (16 global_load_b32 per lane = each stream's last 4 KB) and the bitbuffer init's last-dword load, which hits L2 behind the burst. So there is 1 dependent source round trip per group, plus the batch's ~1.2 MB of burst traffic, all issued at kernel start. (3) But that round trip is not overlapped with the table build as intended: the burst is issued ahead of the wave's first non-RLE table, and the table's FseProbs read is a typed buffer_load_format_x (VMEM, the same in-order loadcnt). Its s_wait_loadcnt 0 therefore waits for the whole burst before phase 0 can start (base ISA: burst, then buffer_load_format_x, then s_wait_loadcnt 0x0). The build (about 40 tables per wave at L19: phase 1 binary-search spread plus phase 2 ballot ranks, several us per 512-entry table) then runs after the burst. Decoding starts at burst + build instead of max(burst, build). On UPLOAD the burst is a PCIe round trip plus the batch's share of 1.2 MB; exp-2 warmtrim (halving that traffic) won 2.4 ms. On VRAM it is a DRAM round trip.
+- verdict: **REJECT** — UPLOAD source passes +0.23% Z 0.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +0.35%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 201.5 | 200.8 | +0.35% | 0.42% | 0.8 |
+| UPLOAD Stage 2 | 198.5 | 197.8 | +0.34% | 0.42% | 0.8 |
+| UPLOAD Source passes | 145.6 | 145.3 | +0.23% | 0.49% | 0.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 125.6 | 125.4 | +0.14% | 0.40% | 0.3 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.9 | 55.5 | +0.66% | 0.32% | 2.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.4 | 13.2 | +0.91% | 0.40% | 2.3 |
+| UPLOAD Stage 1 | 2.1 | 2.0 | +1.05% | 0.48% | 2.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +1.36% | 0.52% | 2.6 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +11.92% | 4.99% | 2.1 |
+| VRAM Session | 198.6 | 196.7 | +0.97% | 0.15% | 6.3 |
+
+## exp-3-seqlencode-v1 - SKIPPED (duplicate)
+LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJECTED, Sequences +3-6% slower). Not measured; lesson stands: static table loads are cheap, ALU replacement loses.
+

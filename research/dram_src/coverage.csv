@@ -55,3 +55,4 @@ exp-2-lit-coldstart-v1,warm,literals,REJECT,0.292
 exp-1-hufwfirstdw-v1,dep-chain,huffman-weights,REJECT,-0.783
 exp-3-litwindow-v1,instr-reduction,decompress-literals,ACCEPT,2.167
 exp-2-hufw-tg1-v1,dep-chain,huffman-weights,REJECT,0.672
+exp-4-seq-fseprobspre-v1,dep-chain,sequences-arena,REJECT,0.23

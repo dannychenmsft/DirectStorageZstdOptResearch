@@ -1,15 +1,15 @@
 {
- "iterations": 56,
+ "iterations": 57,
  "accepts": 17,
  "last": {
-  "id": "exp-2-hufw-tg1-v1",
+  "id": "exp-4-seq-fseprobspre-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.672,
-  "upload_z": 1.08,
-  "time": "2026-12-09T22:31:05"
+  "upload_speedup_pct": 0.23,
+  "upload_z": 0.47,
+  "time": "2026-12-09T22:32:59"
  },
- "best_commit": "d542a91",
+ "best_commit": "4feed5f",
  "queue": [
-  "exp-4-seq-fseprobspre-v1"
+  "exp-3-seqlencode-v1"
  ]
 }

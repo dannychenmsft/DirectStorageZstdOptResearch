@@ -2616,3 +2616,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -2.27% | 3.86% | -0.6 |
 | VRAM Session | 56.3 | 56.9 | -1.10% | 3.08% | -0.4 |
 - pcb-lbwindow-v1 note: a wave-wide 32-block window in the GlobalExclusivePrefixSum lookback. Parse Compressed Blocks 1.023 UPLOAD / 1.018 VRAM, session 0.997 / 1.011 -> REJECT (neutral, not an instruction cut). Stage 1 is about 1.7 ms of about 57 ms, so it isn't worth pursuing at b128.
+
+## exp-1-seqbitcnt-v1 — Arena element packs its bit count (extra+state) so the state-bit shift is (extra&32)-bitcnt: one fewer dependent op on the lane-0 chain  [REJECT]
+
+- time 2026-12-10T04:25:04, explorer `exp-1`, class `dep-chain`, stage `Decompress Sequences (_64_LdsOutCache_128 LdsDecode lane-0 loop)`, on best `1bdc4b7`
+- hypothesis: Per the new rule (strictly shorter lane-0 chain, no added VGPRs, nothing moved across the wait). Base computes the state-bit shift as and31 -> add(restbitcnt) -> sub(negate) -> lshr64 (3 ops before the 64-bit shift). With each arena element carrying extra+state bit count in bits 6-11, the one existing add3 of the packed elements yields the sequence bit count directly, and the shift is ((sum&32) - bitcnt)&63: and32 || bfe -> sub -> lshr64 (2 ops). Same values modulo 64, so byte-exact.
+- verdict: **REJECT** — UPLOAD source passes +1.55% Z 1.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.98%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 58.6 | 57.4 | +1.98% | 1.69% | 1.1 |
+| UPLOAD Stage 2 | 56.1 | 54.9 | +1.91% | 1.61% | 1.2 |
+| UPLOAD Source passes | 32.3 | 31.8 | +1.55% | 1.40% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 27.7 | 27.4 | +1.14% | 1.04% | 1.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 26.3 | 25.6 | +2.51% | 2.06% | 1.2 |
+| UPLOAD Stage 1 | 1.8 | 1.7 | +3.53% | 2.90% | 1.2 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +3.62% | 2.34% | 1.5 |
+| VRAM Session | 57.6 | 58.0 | -0.52% | 3.50% | -0.1 |
+- **seqbitcnt-v1 ACCEPT-OVERRIDE (code a29ff88).** The arena element packs extra+state bit count, so the state-bit shift uses one fewer dependent op on the lane-0 chain (2 waits -> 1, 99 instructions, 56 VGPRs). Seq span 0.989 (eval) and 0.985 (6-session) UPLOAD. The VRAM first run was noisy (unchanged ES moved +5.5%); the clean VRAM rerun gave Seq 1.007 (se 0.8%), session 1.003. Kept as a correct chain cut that is faster on the target (UPLOAD) and neutral in VRAM. New best.

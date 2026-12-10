@@ -1685,3 +1685,21 @@ ab.py, 4-6 sessions x 3 runs, UPLOAD / VRAM session ratio (new/prev):
 | UPLOAD Stage 1 | 1.8 | 2.0 | -8.80% | 4.28% | -2.3 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.4 | -7.74% | 3.66% | -2.3 |
 | VRAM Session | 122.4 | 119.2 | +2.63% | 1.65% | 1.5 |
+
+## exp-3-seqelem-v1 — exp-3-seqelem-v1  [ACCEPT]
+
+- time 2026-12-09T23:27:55, explorer `exp-3`, class `instr-reduction`, stage `decompress-sequences`, on best `595e25d`
+- hypothesis: At b128 the arena decode loop is a serial, latency-bound chain per stream. Each sequence did 3 FSE elem loads, waited, then 2 DEPENDENT static-table global_loads (SEQ_LLEN/MLEN_EXTRA_BITS_AND_BASELINES, via s_getpc), waited again, then ran the window math. Resolving the symbol at build time removes the second memory round trip per sequence, leaving 1 instead of 2. Offline ISA of the timed _16_LdsOutCache_64 decode loop: VALU 100->89, SALU 45->37, waits 18->14, loads 9->7, outer loop 368->329 lines. The build loop gains 1 static-table load per element run (about 80 element iterations per stream, against thousands of sequences). VGPRs 43->46 on _16 (48->57 on _4_32); irrelevant at b128 occupancy of about 1 wave/SIMD. NOT lenalu (REJECTED: that replaced the table loads with ~40 VALU per sequence). Here the per-sequence ALU goes DOWN and the lookup moves to the once-per-element build. Expect it to help UPLOAD and VRAM equally (pure decode-loop latency/instructions). Correctness: CPU test with the real header. (A) Exhaustive field equality of the arena pack/unpack vs the FseElems path, for every valid LL/OF/ML symbol x bitcnt 0-9 x nstate<512 (604160 cases). (C) Corrupt symbols stay in range. (B) 10M random sequences, old ReadSequence vs new (states equal after the kernel's &0x1ff index mask), from a guard-paged buffer, 1.27M hitting the >64-bit path. 4 mutations caught. The FseElems variant (_4_32_FseElems) keeps the old semantics via FromFseElem (VGPR/ISA identical). Offline checks: dxc/shadercheck OK on all 38 shaders; C++ /Zs OK in 3 configs; patch applies to 8b50bfc.
+- verdict: **ACCEPT** — UPLOAD source passes +10.45% Z 7.3 (session +7.18%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 119.4 | 111.4 | +7.18% | 1.33% | 5.1 |
+| UPLOAD Stage 2 | 116.6 | 108.7 | +7.25% | 1.29% | 5.2 |
+| UPLOAD Source passes | 85.2 | 77.1 | +10.45% | 1.30% | 7.3 |
+| UPLOAD Stage 2 :: Decompress Sequences | 66.8 | 58.8 | +13.57% | 1.24% | 9.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 34.2 | 34.2 | -0.18% | 1.44% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.3 | -0.11% | 1.01% | -0.1 |
+| UPLOAD Stage 1 | 1.9 | 1.8 | +4.63% | 4.03% | 1.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.3 | +3.73% | 3.44% | 1.0 |
+| VRAM Session | 117.4 | 108.6 | +8.00% | 1.47% | 5.0 |

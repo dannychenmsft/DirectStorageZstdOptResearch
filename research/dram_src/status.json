@@ -1,13 +1,13 @@
 {
- "iterations": 26,
+ "iterations": 27,
  "accepts": 8,
  "last": {
-  "id": "exp-4-hufw-dualfetch-v1",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.0,
-  "upload_z": 2.01,
-  "time": "2026-12-09T20:00:48"
+  "id": "exp-4-pcb-fsewin-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 2.707,
+  "upload_z": 1.08,
+  "time": "2026-12-09T20:10:46"
  },
- "best_commit": "c9b8aef",
+ "best_commit": "b3d54d3",
  "queue": []
 }

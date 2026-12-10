@@ -770,3 +770,28 @@ GATE FAIL fuzz-whole: rc=1
 | UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | -0.37% | 0.42% | -0.9 |
 | UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -0.22% | 0.25% | -0.9 |
 | VRAM Session | 668.3 | 664.3 | +0.61% | 0.53% | 1.1 |
+
+## exp-4-pcb-fsewin-v1 — Parse Compressed Blocks: 4-dword look-ahead refill window in zstdgpu_ParseFseHeader  [REJECT]
+
+- time 2026-12-09T20:10:46, explorer `exp-4`, class `dep-chain`, stage `parse-compressed-blocks`, on best `b3d54d3`
+- hypothesis: The 4 FSE table-description headers (HufW, LL, OF, ML) parsed per block are the longest serial source chains in the pass: every Refill (per-symbol, the Get(2) repeat flags and the Get(4) accuracy log) is a global_load_b32 immediately followed by s_wait_loadcnt 0, i.e. one exposed L2/PCIe round trip per 4 header bytes. ParseFseHeader reads the buffer strictly sequentially (no Skip), so the next dwords can be fetched with the current one.
+- verdict: **REJECT** — UPLOAD source passes +2.71% Z 1.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +2.45%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 702.6 | 683.6 | +2.45% | 2.22% | 1.1 |
+| UPLOAD Stage 2 | 667.2 | 648.5 | +2.52% | 2.28% | 1.1 |
+| UPLOAD Source passes | 358.8 | 348.0 | +2.71% | 2.44% | 1.1 |
+| UPLOAD Stage 2 :: ExecuteSequences | 343.8 | 335.6 | +2.17% | 2.02% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 232.4 | 224.9 | +2.86% | 2.61% | 1.1 |
+| UPLOAD Stage 2 :: Decompress Literals | 57.5 | 56.0 | +2.51% | 1.59% | 1.5 |
+| UPLOAD Stage 1 | 19.9 | 19.6 | +1.02% | 1.36% | 0.7 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 12.5 | 12.2 | +2.32% | 1.81% | 1.3 |
+| UPLOAD Stage 0 | 10.8 | 10.7 | +0.68% | 0.77% | 0.9 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.6 | 9.5 | +0.66% | 1.62% | 0.4 |
+| UPLOAD Stage 1 :: Parse Frames | 1.7 | 1.7 | +2.67% | 2.26% | 1.2 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +1.38% | 1.14% | 1.2 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.7 | 1.7 | +1.25% | 1.05% | 1.2 |
+| UPLOAD Stage 0 :: Parse Frames | 1.1 | 0.9 | +13.26% | 9.11% | 1.3 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.0 | 1.0 | -1.11% | 0.63% | -1.8 |
+| VRAM Session | 671.9 | 680.0 | -1.20% | 1.67% | -0.7 |

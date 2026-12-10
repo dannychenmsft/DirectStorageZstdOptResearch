@@ -1331,3 +1331,22 @@ Note (v4): accepted on pass-level rule (Literals -5.4% Z 16.6) while session neu
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.77% | 0.35% | 2.2 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -2.97% | 5.85% | -0.5 |
 | VRAM Session | 198.2 | 201.0 | -1.40% | 0.75% | -1.9 |
+
+## exp-4-seq-pacedwarm-v1 — Decoder-paced Sequences warm waves (litwarmwave-v2 pattern) in the LdsOutCache arena kernel  [REJECT]
+
+- time 2026-12-09T22:11:39, explorer `exp-4`, class `warm`, stage `sequences-arena`, on best `80e8091`
+- hypothesis: exp-2 refillwarm issues its rounds from the decoder waves. Because loadcnt is in order, each round is waited by the decoder wave itself after the flush, so the wave pays one exposed round trip per round, triggered by its fastest stream. The rounds also hold 8+3 VGPRs across the decode loop and flush (61 VGPRs). Dedicated warm waves paced by an LDS cursor that each decoder publishes would do three things: keep lines touched just ahead of use, so fewer are evicted by output traffic before they are read; ensure decoders never wait on a warm load; and drop the decode-loop registers.
+- verdict: **REJECT** — UPLOAD source passes -1.45% Z -3.0 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.09%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 203.9 | 206.2 | -1.09% | 0.40% | -2.8 |
+| UPLOAD Stage 2 | 200.9 | 203.2 | -1.09% | 0.40% | -2.8 |
+| UPLOAD Source passes | 148.4 | 150.6 | -1.45% | 0.49% | -3.0 |
+| UPLOAD Stage 2 :: Decompress Sequences | 125.4 | 127.5 | -1.70% | 0.44% | -3.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.6 | 55.6 | -0.13% | 0.38% | -0.4 |
+| UPLOAD Stage 2 :: Decompress Literals | 16.4 | 16.3 | +0.27% | 0.28% | 1.0 |
+| UPLOAD Stage 1 | 2.0 | 2.0 | -0.35% | 0.42% | -0.8 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.30% | 0.49% | -0.6 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | +0.02% | 4.36% | 0.0 |
+| VRAM Session | 197.6 | 202.9 | -2.62% | 0.53% | -5.1 |

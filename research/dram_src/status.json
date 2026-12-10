@@ -1,0 +1,13 @@
+{
+ "iterations": 1,
+ "accepts": 0,
+ "last": {
+  "id": "exp-1-seqwarm64-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": 0.349,
+  "upload_z": 0.71,
+  "time": "2026-12-09T18:26:33"
+ },
+ "best_commit": "640ce75",
+ "queue": []
+}

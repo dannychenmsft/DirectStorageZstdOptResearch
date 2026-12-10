@@ -1184,3 +1184,22 @@ link), and Decompress Literals is the dominant target (~half the session gap at 
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.59% | 0.30% | 2.0 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.1 | +6.36% | 5.83% | 1.0 |
 | VRAM Session | 206.1 | 207.3 | -0.63% | 1.07% | -0.6 |
+
+## exp-3-pcblitwarm-v1 — PCB: after parsing, each wave touches every 128 B line of its blocks' Huffman literal sections (tree desc + streams) so Decompress Literals / HufW start with their source in L2  [REJECT]
+
+- time 2026-12-09T21:35:20, explorer `exp-3`, class `cross-stage-warm`, stage `parse-compressed-blocks -> decompress-literals`, on best `ca7cf26`
+- hypothesis: rep_list b128: 4.72 MB/batch of Huffman literal source (66% of the 7.16 MB batch source; 241 Huffman blocks/batch, avg 19.6 KB) is first fetched at the start of Decompress Literals, where every group waits for its whole in-kernel warm burst before decoding, so the last groups start late by roughly the batch's literal link time. The Literals gap scales with literal bytes (b32 52 us/batch for 1.18 MB, b128 266 us for 4.72 MB, b512 610 us for 18.9 MB). Streaming those lines into L2 at the end of PCB (only short passes in between: Stage 1 tail, Init FSE, HufW; the Literals L2 footprint is then 4.72 MB src + 4.94 MB output) lets the Literals warm and decoders hit L2 from the start.
+- verdict: **REJECT** — UPLOAD source passes -1.24% Z -4.1 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.00%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 208.4 | 210.5 | -1.00% | 0.31% | -3.3 |
+| UPLOAD Stage 2 | 205.5 | 204.9 | +0.28% | 0.31% | 0.9 |
+| UPLOAD Source passes | 154.3 | 156.2 | -1.24% | 0.31% | -4.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 124.3 | 124.3 | -0.02% | 0.43% | -0.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 54.1 | 54.3 | -0.33% | 0.50% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 23.3 | 22.7 | +2.28% | 1.79% | 1.2 |
+| UPLOAD Stage 1 | 2.0 | 4.7 | -57.21% | 0.75% | -178.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 4.0 | -66.18% | 1.37% | -143.0 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | -1.01% | 3.51% | -0.3 |
+| VRAM Session | 203.4 | 204.0 | -0.32% | 0.32% | -1.0 |

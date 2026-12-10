@@ -114,3 +114,4 @@ exp-1-seqpackedsum-v1,latency,Decompress Sequences (_64_LdsOutCache_128 lane-0 d
 exp-3-resumefold-v1,stage2-barrier-fold,host,REJECT,-0.853
 exp-4-exseq-startbitmap-v1,compute,ExecuteSequences,REJECT,-1.039
 exp-1-seqpendslot-v1,latency (wait removal),"Decompress Sequences (arena _64_LdsOutCache_128, LdsDecode lane-0 loop)",REJECT,-10.912
+exp-1-seqpendshadow-v1,dep-chain,DecompressSequences (_64_LdsOutCache_128 arena LdsDecode lane-0 loop),REJECT,-1.787

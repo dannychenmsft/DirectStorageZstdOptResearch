@@ -2562,3 +2562,21 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -3.64% | 3.49% | -1.1 |
 | VRAM Session | 56.3 | 59.1 | -4.65% | 1.53% | -3.2 |
 - seqpendslot-v1 note: removing both s_wait_alu (99->95 instr) still lost badly: Seq span 1.132 UPLOAD / 1.093 VRAM. A likely cause: the (k+swz)&mask swizzle changes LDS cache bank behavior or the flush pattern vs k^swz, or the per-lane VGPR carry lengthens the loop-carried VALU chain. Lesson: cutting the scalar index path loses if it adds a VALU op to the lane-0 chain.
+
+## exp-1-seqpendshadow-v1 — Sequences lane-0 loop: pending block (incl. pending value decode) behind a fall-through scalar branch, so all of it sits in the LDS-load shadow  [REJECT]
+
+- time 2026-12-10T04:04:39, explorer `exp-1`, class `dep-chain`, stage `DecompressSequences (_64_LdsOutCache_128 arena LdsDecode lane-0 loop)`, on best `74b83cd`
+- hypothesis: seqpendslot lost +13% and the in-order model explained it: on RDNA4 a wave issues in order, so the cost per step is the instructions from the s_wait_dscnt 0x0 to the next step's last table ds_load (W2L). At base, W2L = 83: the LLen next state is ready ~40 instructions before the next loads, but the scheduler fills the post-wait block with value decode, pend selects and other filler. If the post-wait block holds only the serial chain, the next loads issue ~40 instructions earlier.
+- verdict: **REJECT** — UPLOAD source passes -1.79% Z -0.8 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.13%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 61.4 | 60.4 | +1.13% | 2.37% | 0.5 |
+| UPLOAD Stage 2 | 58.7 | 57.9 | +0.91% | 2.35% | 0.4 |
+| UPLOAD Source passes | 33.8 | 34.2 | -1.79% | 2.28% | -0.8 |
+| UPLOAD Stage 2 :: Decompress Sequences | 28.8 | 29.7 | -3.33% | 2.22% | -1.6 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.6 | 26.2 | +4.94% | 2.50% | 1.9 |
+| UPLOAD Stage 1 | 1.9 | 1.7 | +5.47% | 3.00% | 1.7 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.3 | 1.2 | +4.78% | 2.50% | 1.8 |
+| VRAM Session | 56.0 | 58.6 | -4.35% | 1.34% | -3.4 |
+- seqpendshadow-v1 note: moved the pending value decode into the load shadow (scalar-guarded block, 83->43 instr after the final wait, VGPR 56->61). Seq span 1.035 UPLOAD / 1.090 VRAM -> REJECT. This is the third confirmation that scheduling work into the load shadow, or increasing in-flight state, in the Sequences arena loop loses. The out-of-order model is not predictive here; the in-order (short-LDS-latency) model is.

@@ -1,13 +1,13 @@
 {
- "iterations": 115,
+ "iterations": 116,
  "accepts": 37,
  "last": {
-  "id": "exp-1-seqpendslot-v1",
+  "id": "exp-1-seqpendshadow-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -10.912,
-  "upload_z": -6.8,
-  "time": "2026-12-10T03:56:23"
+  "upload_speedup_pct": -1.787,
+  "upload_z": -0.8,
+  "time": "2026-12-10T04:04:39"
  },
- "best_commit": "fe94a3b",
+ "best_commit": "74b83cd",
  "queue": []
 }

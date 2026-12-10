@@ -1,15 +1,13 @@
 {
- "iterations": 59,
+ "iterations": 60,
  "accepts": 17,
  "last": {
-  "id": "exp-2-lit-rankexpand-v1",
+  "id": "exp-4-exseq-match8-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": -0.519,
-  "upload_z": -1.68,
-  "time": "2026-12-09T22:44:55"
+  "upload_speedup_pct": -2.256,
+  "upload_z": -2.55,
+  "time": "2026-12-09T22:46:58"
  },
- "best_commit": "74d6457",
- "queue": [
-  "exp-4-exseq-match8-v1"
- ]
+ "best_commit": "b6869d4",
+ "queue": []
 }

@@ -1487,3 +1487,22 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -0.09% | 0.62% | -0.1 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.1 | +3.49% | 4.58% | 0.7 |
 | VRAM Session | 196.1 | 197.1 | -0.53% | 0.81% | -0.6 |
+
+## exp-4-exseq-match8-v1 — ExecuteSequences: long match copies with offs >= 8*laneCount issue 8 loads per lane before storing (one load round trip per 8 wave-widths instead of per wave-width)  [REJECT]
+
+- time 2026-12-09T22:46:58, explorer `exp-4`, class `latency`, stage `execute-sequences`, on best `b6869d4`
+- hypothesis: ExecuteSequences runs one wave per frame (<=1 wave/SIMD at b128), so it is load-latency bound: every serial load->wait->store step costs a full L2/MALL round trip. The non-overlapping MatchCopy loop does load, s_wait_loadcnt 0, store per 64 B. A CPU replay of the rep corpus (zstd 0.25 decoder hooked, same 64-lane pair/tier/fallback logic as the shader) gives 24.6M sequences (7903/frame), 21.2M modeled serial round trips; the MatchCopy per-64B loop is 6.56M of them (31%) and carries 47.8% of output bytes (long matches: ml>128 is 1.9% of sequences; 81% of offsets are >=256). With 8 loads in flight when offs >= 512 the loop needs 1.45M round trips: -5.1M (-24% of all modeled round trips).
+- verdict: **REJECT** — UPLOAD source passes -2.26% Z -2.6 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -1.48%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 200.1 | 203.1 | -1.48% | 0.82% | -1.8 |
+| UPLOAD Stage 2 | 197.1 | 200.0 | -1.46% | 0.81% | -1.8 |
+| UPLOAD Source passes | 144.6 | 147.9 | -2.26% | 0.91% | -2.6 |
+| UPLOAD Stage 2 :: Decompress Sequences | 125.0 | 127.6 | -2.05% | 0.86% | -2.4 |
+| UPLOAD Stage 2 :: ExecuteSequences | 55.5 | 55.2 | +0.60% | 0.68% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.3 | 13.5 | -1.67% | 0.84% | -2.0 |
+| UPLOAD Stage 1 | 2.0 | 2.1 | -1.55% | 0.74% | -2.1 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | -1.56% | 0.68% | -2.3 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.1 | 1.2 | -5.10% | 5.07% | -1.1 |
+| VRAM Session | 199.4 | 203.8 | -2.15% | 2.01% | -1.1 |

@@ -2246,3 +2246,25 @@ eval: UPLOAD source +0.5% Z 0.4; VRAM session -1.9% se 2.5%. 6-session confirm: 
 | UPLOAD Stage 1 | 1.7 | 1.7 | +2.96% | 3.38% | 0.9 |
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | +1.98% | 2.78% | 0.7 |
 | VRAM Session | 61.6 | 63.7 | -3.33% | 3.62% | -1.0 |
+
+## exp-4-exseq-ctz64-v1 — ES: 64-bit ctz for the group end j and a range test for group membership (per-group SALU/wait cut)  [REJECT]
+
+- time 2026-12-10T02:03:27, explorer `exp-4`, class `instr`, stage `ExecuteSequences`, on best `ab44375`
+- hypothesis: The per-group fit ballot was turned into j by a 4-way ternary of 32-bit ctz. On wave64 that compiles to 8 SALU (2x s_ctz_i32_b32, s_add, 2x s_cmp, 2x s_cselect) plus 3 s_wait_alu and 1 s_delay_alu. This sits on the loop-carried chain gs -> v_cmp -> j -> readlane end[j-1] -> gs. The multi-sequence starts reduction also chose its lanes with laneIdx>=k && laneIdx<j (2 VALU compares, s_and_b64, and a VALU->SALU->VALU wait). One s_ctz_i32_b64 plus s_min, and (start-gs) < groupLen (reusing the existing start-gs subtraction), do the same work with fewer serial ALU hops. No VGPR, memory, or structural change.
+- verdict: **REJECT** — UPLOAD source passes +1.24% Z 0.9 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session +1.28%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 64.6 | 63.7 | +1.28% | 1.23% | 1.0 |
+| UPLOAD Stage 2 | 62.1 | 61.2 | +1.40% | 1.23% | 1.1 |
+| UPLOAD Source passes | 37.0 | 36.5 | +1.24% | 1.40% | 0.9 |
+| UPLOAD Stage 2 :: Decompress Literals | 30.6 | 30.4 | +0.37% | 1.80% | 0.2 |
+| UPLOAD Stage 2 :: ExecuteSequences | 27.6 | 27.3 | +1.32% | 1.30% | 1.0 |
+| UPLOAD Stage 1 | 1.7 | 1.7 | -2.01% | 2.80% | -0.7 |
+| UPLOAD Stage 2 :: Decompress Sequences | 1.6 | 1.3 | -65.45% | 199.19% | -1.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.2 | -1.85% | 2.23% | -0.8 |
+| VRAM Session | 61.3 | 61.2 | +0.20% | 0.92% | 0.2 |
+
+### exseq-ctz64-v1: ACCEPT-OVERRIDE (neutral instruction cut)
+ES 27.6->27.3 (0.987, se 1.3%) UPLOAD, 26.8->26.6 (0.993, se 0.7%) VRAM; session 0.987 / 0.998. Not slower in either arm; -6 SALU + 1 s_wait_alu + 1 s_delay_alu on the gs chain, ISA 8164->8100 B. Kept per user policy. Commit 89f1f9d.
+### litrefillahead-v1: REJECT (neutral; Lit span +2.5%/+3.6%); third deeper-Literals-prefetch neutral -> direction closed.

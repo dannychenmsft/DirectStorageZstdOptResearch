@@ -1,15 +1,13 @@
 {
- "iterations": 98,
+ "iterations": 99,
  "accepts": 35,
  "last": {
-  "id": "exp-2-litrefillahead-v1",
+  "id": "exp-4-exseq-ctz64-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.865,
-  "upload_z": 0.96,
-  "time": "2026-12-10T02:01:13"
+  "upload_speedup_pct": 1.238,
+  "upload_z": 0.87,
+  "time": "2026-12-10T02:03:27"
  },
- "best_commit": "b098581",
- "queue": [
-  "exp-4-exseq-ctz64-v1"
- ]
+ "best_commit": "ab44375",
+ "queue": []
 }

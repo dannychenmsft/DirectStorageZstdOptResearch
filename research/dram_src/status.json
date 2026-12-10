@@ -1,13 +1,13 @@
 {
- "iterations": 1,
+ "iterations": 2,
  "accepts": 0,
  "last": {
-  "id": "exp-1-seqwarm64-v1",
+  "id": "exp-2-seq-chunkpf64-v1",
   "verdict": "REJECT",
-  "upload_speedup_pct": 0.349,
-  "upload_z": 0.71,
-  "time": "2026-12-09T18:26:33"
+  "upload_speedup_pct": 0.725,
+  "upload_z": 1.5,
+  "time": "2026-12-09T18:29:21"
  },
- "best_commit": "640ce75",
+ "best_commit": "6c1e454",
  "queue": []
 }

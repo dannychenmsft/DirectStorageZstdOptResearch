@@ -1,2 +1,3 @@
 time,id,explorer,class,stage,title,best_commit,gate,verdict,upload_speedup_pct,upload_se_pct,upload_z,upload_n,upload_best_ms,upload_cand_ms,vram_speedup_pct,vram_se_pct,vram_z,commit,cpu_load,seconds,reason
 2026-12-09T18:26:33,exp-1-seqwarm64-v1,exp-1,warm,sequences,SingleStream FSE: wave-wide 64B-stride L2 warm of the sequence bitstream before lane 0 walk,640ce75,PASS,REJECT,0.349,0.491,0.71,6,817.0,814.0,1.138,2.135,0.53,,13.0,117,UPLOAD +0.35% Z 0.7 (needs >= 1.0% and Z >= 3.0)
+2026-12-09T18:29:21,exp-2-seq-chunkpf64-v1,exp-2,deep-prefetch,sequences,SingleStream FSE bitbuffer: 64B chunk-ahead VMEM prefetch window,6c1e454,PASS,REJECT,0.725,0.479,1.5,12,815.8,809.8,-0.108,0.185,-0.58,,15.0,151,UPLOAD +0.73% Z 1.5 (needs >= 1.0% and Z >= 3.0)

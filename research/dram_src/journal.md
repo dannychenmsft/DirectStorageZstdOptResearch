@@ -51,3 +51,28 @@ memory on RDNA4**: each read goes back over PCIe, so cache warming cannot help. 
 the consumer reads them: in **registers** (a deep-prefetch ring or wide loads, i.e. many bytes per round
 trip) or **LDS** (cooperative staging). Do not re-propose L2 warming in any form (other strides, other
 passes).
+
+## exp-2-seq-chunkpf64-v1 — SingleStream FSE bitbuffer: 64B chunk-ahead VMEM prefetch window  [REJECT]
+
+- time 2026-12-09T18:29:21, explorer `exp-2`, class `deep-prefetch`, stage `sequences`, on best `6c1e454`
+- hypothesis: Lane 0 of DecompressSequences_SingleStream refills the backward bitbuffer with a demand (uniform, likely scalar s_buffer_load) dword load consumed immediately, so every new cache line of the source (and every refill if UPLOAD memory is not cached) is a fully exposed PCIe round trip on the serial FSE critical path. SMEM returns out of order so any prefetch via SMEM would be waited by the next kmcnt(0) (FSE element loads). Keeping the next 64-byte chunk in flight as VECTOR loads (loadcnt, separate from the scalar FSE/ICB loads) one chunk ahead gives ~16 refills (~16 sequences) of lead, enough to hide the DRAM/PCIe latency.
+- verdict: **REJECT** — UPLOAD +0.73% Z 1.5 (needs >= 1.0% and Z >= 3.0)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 815.8 | 809.8 | +0.73% | 0.48% | 1.5 |
+| UPLOAD Stage 2 | 773.9 | 768.0 | +0.74% | 0.49% | 1.5 |
+| UPLOAD Stage 2 :: Decompress Sequences | 346.4 | 343.2 | +0.94% | 0.47% | 2.0 |
+| UPLOAD Stage 2 :: ExecuteSequences | 323.0 | 320.9 | +0.63% | 0.60% | 1.0 |
+| UPLOAD Stage 2 :: Decompress Literals | 70.5 | 69.9 | +0.76% | 0.62% | 1.2 |
+| UPLOAD Stage 1 | 22.1 | 22.0 | +0.38% | 0.92% | 0.4 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.5 | 15.3 | +1.02% | 0.62% | 1.6 |
+| UPLOAD Stage 0 | 15.2 | 15.2 | +0.12% | 0.26% | 0.4 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.6 | 9.6 | +0.28% | 0.40% | 0.7 |
+| UPLOAD Stage 0 :: Parse Frames | 4.4 | 4.5 | -1.27% | 1.83% | -0.7 |
+| UPLOAD Stage 1 :: Parse Frames | 4.1 | 4.0 | -0.39% | 4.45% | -0.1 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.33% | 0.57% | 0.6 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.6 | +0.19% | 0.45% | 0.4 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.1 | 1.0 | +0.21% | 0.28% | 0.8 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | +1.03% | 0.64% | 1.6 |
+| VRAM Session | 723.3 | 724.1 | -0.11% | 0.19% | -0.6 |

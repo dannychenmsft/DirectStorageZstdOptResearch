@@ -476,7 +476,7 @@ static const uint32_t kzstdgpu_FseRleTableCount = 256;
 
 // A slot holds the LL, OF and ML tables of each of its streams, `StreamDwCount` dwords per stream:
 // stream `i` of a slot owns dwords `[i * StreamDwCount, (i + 1) * StreamDwCount)`, with each table
-// at its `StreamOffset<Type>`.
+// at its `StreamOffset<Type>`. Its elements are packed by `zstdgpu_PackSeqArenaElem`, not `zstdgpu_PackFseElem`.
 static const uint32_t kzstdgpu_FseArena_StreamOffsetLLen = 0;
 static const uint32_t kzstdgpu_FseArena_StreamOffsetOffs = kzstdgpu_FseElemMaxCount_LLen;
 static const uint32_t kzstdgpu_FseArena_StreamOffsetMLen = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs;

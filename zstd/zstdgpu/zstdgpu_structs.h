@@ -482,7 +482,7 @@ static const uint32_t kzstdgpu_FseArena_StreamOffsetOffs = kzstdgpu_FseElemMaxCo
 static const uint32_t kzstdgpu_FseArena_StreamOffsetMLen = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs;
 static const uint32_t kzstdgpu_FseArena_StreamDwCount    = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs + kzstdgpu_FseElemMaxCount_MLen;
 // Stream counts are multiples of 64, so the arena splits into whole slots for any power-of-two streams-per-group
-// up to 64 (the arena-backed kernel decodes 4 to 32 streams per group).
+// up to 64 (the arena-backed kernel decodes 2 to 32 streams per group).
 static const uint32_t kzstdgpu_FseArena_StreamAlign      = 64;
 // Smallest arena capacity: 384 groups of 32 streams, 8 per multiprocessor of a 48-SM GPU.
 static const uint32_t kzstdgpu_FseArena_MinStreamCapacity = 12288;

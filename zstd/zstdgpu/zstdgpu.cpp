@@ -64,6 +64,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressHuffmanWeights.h"
 #include "ZstdGpuDecompressSequences_MultiStream_4.h"
 #include "ZstdGpuDecompressSequences_MultiStream_8.h"
+#include "ZstdGpuDecompressSequences_MultiStream_64_LdsOutCache_128.h"
 #include "ZstdGpuDecompressSequences_MultiStream_32_LdsOutCache_64.h"
 #include "ZstdGpuDecompressSequences_MultiStream_16_LdsOutCache_64.h"
 #include "ZstdGpuDecompressSequences_MultiStream_8_LdsOutCache_128.h"
@@ -598,6 +599,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_SingleStream_ScalarFseLoad32 ,   L"Decompress Sequences (Single-Stream, Scalar FSE Load, TG Size= 32)")  \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4                ,   L"Decompress Sequences (Multi-Stream, Streams= 4)")                     \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8                ,   L"Decompress Sequences (Multi-Stream, Streams= 8)")                     \
+    ZSTDGPU_KERNEL(DecompressSequences_MultiStream_64_LdsOutCache_128,  L"Decompress Sequences (Multi-Stream, Threads Per Stream=64, LDS Out Cache=128 Sequences)")   \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_32_LdsOutCache_64,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=32, LDS Out Cache= 64 Sequences)")   \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_16_LdsOutCache_64,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=16, LDS Out Cache= 64 Sequences)")   \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8_LdsOutCache_128,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=8, LDS Out Cache=128 Sequences)")    \
@@ -1060,10 +1062,11 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             context->DecompressSequences_StreamsPerGroup = 1;
             // Batches with more compressed blocks than the FSE arena holds switch to the arena-backed multi-stream
             // kernel, which bounds their FSE table memory and outpaces the single-stream kernel at that size.
-            // 4 streams per group rather than 32: the streams of a wave decode in lockstep, so each step waits for
-            // the slowest of its streams' loads, and a batch of a few hundred streams spreads over 8 times the groups.
-            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_32_LdsOutCache_64);
-            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 32u;
+            // 2 streams per group rather than 32, one per wave64: the streams of a wave decode in lockstep, so each step
+            // waits for the slowest of its streams' loads, and a batch of a few hundred streams spreads over 16 times the
+            // groups. The 128-sequence caches give the group's single table-building wave its LDS scratch.
+            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_64_LdsOutCache_128);
+            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 64u;
             context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }

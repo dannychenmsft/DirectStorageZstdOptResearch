@@ -5056,12 +5056,13 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     const uint32_t seqStreamCntInGroup = zstdgpu_MinU32(seqStreamCnt - seqStreamBeg, streamsPerGroup);
 
     // NOTE(pamartis): distribute the group's streams equally across the TG's waves (wave-size agnostic).
-    // Each wave owns `streamsPerWave` consecutive streams
+    // Each wave owns `streamsPerWave` consecutive streams; when the group has fewer streams than waves, the
+    // waves past them own none.
     const uint32_t laneCnt = zstdgpu_MinU32(WaveGetLaneCount(), tgSize);
     const uint32_t waveCnt = tgSize / laneCnt;
     const uint32_t waveIdx = WaveReadLaneFirst(threadId / laneCnt);
     const uint32_t laneIdx = WaveGetLaneIndex();
-    const uint32_t streamsPerWave = streamsPerGroup / waveCnt;
+    const uint32_t streamsPerWave = zstdgpu_MaxU32(streamsPerGroup / waveCnt, 1u);
     const uint32_t waveStreamBase = waveIdx * streamsPerWave;
     const uint32_t waveStreamEnd = zstdgpu_MinU32(waveStreamBase + streamsPerWave, seqStreamCntInGroup);
     const uint32_t laneStreamIdxInGroup = waveStreamBase + laneIdx;

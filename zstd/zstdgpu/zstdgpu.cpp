@@ -687,6 +687,7 @@ static const zstdgpu_CompiledShader kzstdgpu_CompiledShaders [] =
 #define ZSTDGPU_KERNEL_SCOPE_LIST_STAGE_0() \
     ZSTDGPU_KERNEL_SCOPE_X(InitResources_CountBlocks            , L"Init Resources"             )   \
     ZSTDGPU_KERNEL_SCOPE_X(ParseFrames_CountBlocks              , L"Parse Frames"               )   \
+    ZSTDGPU_KERNEL_SCOPE_X(ParseFrames_PlanLastFrame            , L"Plan Last Frame"            )   \
     ZSTDGPU_KERNEL_SCOPE_X(PrefixSum                            , L"Prefix Sums"                )   \
     ZSTDGPU_KERNEL_SCOPE_X(UpdateDispatchArgs_Stage0            , L"UpdateDispatchArgs:: Stage0")
 
@@ -3471,7 +3472,9 @@ void zstdgpu_SubmitStage0(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
 
         zstdgpu_Bind_ParseFrames_Stage0(cmdList, req->srts, req->resData.gpuOnly, req->zstdFrameCount, req->resInfo.CompressedData_ByteSize, /* countBlocksOnly */ 1u,
                                         req->partialFlags | kzstdgpu_PartialDecodeFlag_PlanLastFrame, req->partialLastFrameLimit, req->partialBlockSlots, req->frameBase, req->resumeTag);
-        cmdList->Dispatch(1, 1, 1);
+        ZSTDGPU_KERNEL_SCOPE(ParseFrames_PlanLastFrame, cmdList,
+            cmdList->Dispatch(1, 1, 1);
+        );
         PIXEndEvent(cmdList);
     }
     {

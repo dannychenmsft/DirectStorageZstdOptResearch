@@ -372,3 +372,36 @@ GATE FAIL fuzz-whole: rc=1
 > re-run as `-v2p`: **ACCEPT**, source passes +1.30% Z 3.2, UPLOAD Literals 61.0 -> 55.1 ms (-9.6%,
 > Z ~18), VRAM Literals 58.8 -> 58.2 (neutral) - it recovers litwarm v1's VRAM cost. UPLOAD Literals is
 > now *below* VRAM Literals.
+
+## exp-2-parse-fwdwin32-v1 — Parse Frames + Parse Compressed Blocks: Forward_BitBuffer fetches served from a 32-byte register window (8 dwords loaded together on a miss)  [REJECT]
+
+- time 2026-12-09T19:15:00, explorer `exp-2`, class `deep-prefetch`, stage `parse`, on best `36ba0f6`
+- hypothesis: The parse kernels are serial dependent chains of 1-dword fetches: each Refill/Skip loads one dword and waits (s_wait_loadcnt 0) before the next field can be read. A frame header (magic, FHD, window, dictID, FCS) plus the first block header takes ~5 dependent round trips; each block hop takes 1-2 (Skip dword, then a 2nd dword when the 3-byte header straddles); LowerBound in Plan Last Frame ~3-4; PCB literal/Huffman/sequence headers and the FSE NCount descriptions read dword by dword. Loading 8 dwords at once on a window miss turns those into ~1 round trip per 32 bytes of stream.
+- verdict: **REJECT** — UPLOAD source passes -0.32% Z -1.5 (needs >= 1.0% and Z >= 3.0, or a pass >= 3.0% Z >= 5.0); session -0.19%
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 687.0 | 688.3 | -0.19% | 0.33% | -0.6 |
+| UPLOAD Stage 2 | 644.4 | 641.1 | +0.50% | 0.34% | 1.5 |
+| UPLOAD Source passes | 358.1 | 359.3 | -0.32% | 0.22% | -1.5 |
+| UPLOAD Stage 2 :: ExecuteSequences | 328.9 | 329.0 | -0.04% | 0.45% | -0.1 |
+| UPLOAD Stage 2 :: Decompress Sequences | 222.9 | 221.1 | +0.85% | 0.31% | 2.7 |
+| UPLOAD Stage 2 :: Decompress Literals | 55.7 | 56.2 | -0.90% | 0.72% | -1.2 |
+| UPLOAD Stage 1 | 22.6 | 25.0 | -9.96% | 0.57% | -19.4 |
+| UPLOAD Stage 2 :: Decompress Huffman Weights | 15.7 | 15.6 | +1.07% | 0.55% | 1.9 |
+| UPLOAD Stage 0 | 15.4 | 17.4 | -11.66% | 0.27% | -48.5 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 9.8 | 11.4 | -14.03% | 0.25% | -64.7 |
+| UPLOAD Stage 0 :: Parse Frames | 4.6 | 6.1 | -24.85% | 1.82% | -18.1 |
+| UPLOAD Stage 1 :: Parse Frames | 4.2 | 5.1 | -17.21% | 3.25% | -6.4 |
+| UPLOAD Stage 2 :: Write Frame Resume State | 1.7 | 1.7 | +0.14% | 0.72% | 0.2 |
+| UPLOAD Stage 0 :: UpdateDispatchArgs:: Stage0 | 1.6 | 1.7 | -2.36% | 0.62% | -3.9 |
+| UPLOAD Stage 2 :: Propagate Sequence Offsets | 1.1 | 1.1 | -0.21% | 0.43% | -0.5 |
+| UPLOAD Stage 1 :: UpdateDispatchArgs:: Stage1 | 1.0 | 1.0 | -0.67% | 0.23% | -2.9 |
+| VRAM Session | 683.2 | 682.3 | +0.12% | 0.35% | 0.3 |
+
+> **Evaluator note (instrumentation).** exp-2-parse-fwdwin32-v1 REJECT: a 32 B register window in the shared
+> header reader made every parse pass slower on both sources (Stage 0 Parse Frames +33%/+45%, Parse
+> Compressed Blocks +16%/+20%; VGPR 63->85 and 2x code). Added a timestamp scope for the untimed
+> single-thread `Plan Last Frame` dispatch (zstdgpu.cpp, Stage 0 list; best.exe rebuilt with it):
+> UPLOAD 4.0 ms vs VRAM 2.4 ms (+1.6). Stage 0 gap on best: Parse Frames Count Blocks 4.6 vs 2.9
+> (+1.7), Plan Last Frame +1.6, ~2 ms still untimed (memsets/barriers; no source reads there).

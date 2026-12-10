@@ -11,3 +11,4 @@ exp-3-hufring8-v2,huf-prefetch,literals,REJECT,-0.415
 exp-1-litwarm64-v2,warm,literals,REJECT,0.667
 exp-1-litwarm64-v2r,warm,literals,REJECT,2.012
 exp-1-litwarm64-v2p,warm,literals,ACCEPT,1.298
+exp-2-parse-fwdwin32-v1,deep-prefetch,parse,REJECT,-0.324

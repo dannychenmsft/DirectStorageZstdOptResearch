@@ -1,16 +1,15 @@
 {
- "iterations": 12,
+ "iterations": 13,
  "accepts": 3,
  "last": {
-  "id": "exp-1-litwarm64-v2p",
-  "verdict": "ACCEPT",
-  "upload_speedup_pct": 1.298,
-  "upload_z": 3.25,
-  "time": "2026-12-09T19:12:06"
+  "id": "exp-2-parse-fwdwin32-v1",
+  "verdict": "REJECT",
+  "upload_speedup_pct": -0.324,
+  "upload_z": -1.48,
+  "time": "2026-12-09T19:15:00"
  },
- "best_commit": "db4829a",
+ "best_commit": "36ba0f6",
  "queue": [
-  "exp-2-parse-fwdwin32-v1",
   "exp-3-parsewarm-v1",
   "exp-4-arena-seqwin64-v2"
  ]

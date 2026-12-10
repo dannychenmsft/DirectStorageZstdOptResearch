@@ -6251,9 +6251,10 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
             // Software pipeline: a group's loads are issued, then the next group's metadata (ALU, DPP, LDS permutes; no
             // memory) is computed while they are in flight, then the group is stored. The next group's loads are issued only
             // after that store, since its match sources may lie in this group.
-            uint32_t pendStart  = 0; // batch-relative output start of the group whose loads are in flight
-            uint32_t pendLen    = 0; // its byte count (0: none)
-            uint32_t pendLitEnd = 0; // per lane: output position where the owning sequence's literals end
+            // The per-lane store index and literal/match choice are computed at load time, keeping the store after the wait short.
+            uint32_t pendLen    = 0;     // byte count of the group whose loads are in flight (0: none)
+            uint32_t pendDst    = 0;     // per lane: output index of its byte
+            uint32_t pendLitSel = 0;     // per lane: ~0 if its byte is a literal, else 0
             uint32_t pendLit    = 0;
             uint32_t pendMatch  = 0;
             ZSTDGPU_LOOP for (;;)
@@ -6302,8 +6303,7 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                 // Store the previous group: select between the literal and match values, as the single fused path does.
                 ZSTDGPU_BRANCH if (laneIdx < pendLen)
                 {
-                    const uint32_t p = pendStart + laneIdx;
-                    zstdgpu_TypedStoreU8(srt.inoutUnCompressedFramesData, dstBase + p, (p < pendLitEnd) ? pendLit : pendMatch);
+                    zstdgpu_TypedStoreU8(srt.inoutUnCompressedFramesData, pendDst, (pendLit & pendLitSel) | (pendMatch & ~pendLitSel));
                 }
                 pendLen = 0;
 
@@ -6316,10 +6316,10 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                 {
                     // All lanes load; lanes at or past 'groupLen' discard their values (out-of-range typed loads return 0).
                     const uint32_t p = gs + laneIdx;
+                    pendDst    = dstBase + p;
                     pendLit    = litBuf[litBase + p + ownLitDelta];
-                    pendMatch  = srt.inoutUnCompressedFramesData[dstBase + p - ownOffs];
-                    pendLitEnd = ownLitStoreEnd;
-                    pendStart  = gs;
+                    pendMatch  = srt.inoutUnCompressedFramesData[pendDst - ownOffs];
+                    pendLitSel = (uint32_t)((int32_t)(p - ownLitStoreEnd) >> 31u); // p < ownLitStoreEnd (both < 2^31)
                     pendLen    = groupLen;
                     gs += groupLen;
                     k = j;

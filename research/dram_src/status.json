@@ -1,13 +1,13 @@
 {
- "iterations": 61,
- "accepts": 17,
+ "iterations": 62,
+ "accepts": 18,
  "last": {
-  "id": "exp-1-seqflushpair-v1",
-  "verdict": "REJECT",
-  "upload_speedup_pct": 1.032,
-  "upload_z": 0.54,
-  "time": "2026-12-09T22:49:43"
+  "id": "exp-2-arena8-v1",
+  "verdict": "ACCEPT",
+  "upload_speedup_pct": 16.479,
+  "upload_z": 21.17,
+  "time": "2026-12-09T22:56:35"
  },
- "best_commit": "922d80d",
+ "best_commit": "b87ccde",
  "queue": []
 }

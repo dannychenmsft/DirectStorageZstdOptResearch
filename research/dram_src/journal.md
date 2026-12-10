@@ -1525,3 +1525,22 @@ LL/ML extra-bit/baseline table loads -> ALU. Same mechanism as exp-?-lenalu (REJ
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +2.85% | 1.53% | 1.8 |
 | UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.2 | +0.05% | 5.67% | 0.0 |
 | VRAM Session | 196.2 | 199.4 | -1.59% | 0.68% | -2.4 |
+
+## exp-2-arena8-v1 — Session (FSE arena) sequences kernel on AMD: MultiStream_8_LdsOutCache_64 (16 streams/group, 64-sequence phases) instead of MultiStream_4_LdsOutCache_32 (32 streams/group)  [ACCEPT]
+
+- time 2026-12-09T22:56:35, explorer `exp-2`, class `dispatch-shape`, stage `decompress-sequences`, on best `da8b0b2`
+- hypothesis: The Decompress Sequences scope is one dispatch of the arena kernel. Its streams decode one lane per stream, in lockstep per wave, and each step waits for the slowest of the wave's lanes' table and refill loads (UPLOAD source misses on any lane stall all of them). At b128 the ~294 streams of a batch fit in only 10 groups of 32 streams, which use at most 10 of the 9070 XT's 32 WGPs. Half the streams per group halves the streams coupled per wave and doubles the WGPs in use. It also halves the max-size FSE tables each CU's L0 serves (16 x 5 KB rather than 32 x 5 KB) and halves the flush loop iterations per decoded sequence.
+- verdict: **ACCEPT** — UPLOAD source passes +16.48% Z 21.2 (session +11.83%)
+
+| pass | best ms | cand ms | speedup | se | Z |
+|---|---:|---:|---:|---:|---:|
+| UPLOAD Session | 203.1 | 181.6 | +11.83% | 0.63% | 16.8 |
+| UPLOAD Stage 2 | 200.1 | 178.5 | +12.03% | 0.63% | 17.0 |
+| UPLOAD Source passes | 146.7 | 125.9 | +16.48% | 0.67% | 21.2 |
+| UPLOAD Stage 2 :: Decompress Sequences | 126.6 | 105.9 | +19.61% | 0.63% | 25.9 |
+| UPLOAD Stage 2 :: ExecuteSequences | 56.4 | 55.6 | +1.31% | 0.56% | 2.3 |
+| UPLOAD Stage 2 :: Decompress Literals | 13.5 | 13.4 | +0.54% | 0.77% | 0.7 |
+| UPLOAD Stage 1 | 2.1 | 2.1 | +1.24% | 1.19% | 1.0 |
+| UPLOAD Stage 1 :: Parse Compressed Blocks | 1.4 | 1.4 | +0.91% | 1.39% | 0.6 |
+| UPLOAD Stage 2 :: Finalise Sequence Offsets | 1.2 | 1.0 | +13.17% | 3.00% | 3.9 |
+| VRAM Session | 200.3 | 179.4 | +11.64% | 0.31% | 33.9 |

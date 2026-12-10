@@ -2922,4 +2922,4 @@ eval ran at 24% box load (wait timed out): Seq span 0.968 UPLOAD / 0.944 VRAM, s
 | UPLOAD Stage 1 :: Parse Compressed Blocks | 1.2 | 1.3 | -2.28% | 4.22% | -0.6 |
 | VRAM Session | 51.6 | 46.5 | +10.43% | 3.00% | 3.2 |
 
-- cells128-v2 confirmation (6 sessions x 3 runs, rep b128): UPLOAD session 51.8 -> 49.5 ms (0.957), ES 0.894, Seq 0.992; VRAM session 48.9 -> 47.3 ms (0.968), ES 0.915, Seq 1.001. The eval's source-pass regression (-2.1% Z -0.9) did not reproduce; Seq is neutral at the base footprint, so the ES cut reaches session. **ACCEPT-OVERRIDE** as 3862fe9. Lesson: the cells128 win needs the base VGPR/LDS footprint; v1's 56-60 VGPRs were the tax.
+- cells128-v2 confirmation (6 sessions x 3 runs, rep b128): UPLOAD session 51.8 -> 49.5 ms (0.957), ES 0.894, Seq 0.992; VRAM session 48.9 -> 47.3 ms (0.968), ES 0.915, Seq 1.001. The eval's source-pass regression (-2.1% Z -0.9) did not reproduce; Seq is neutral at the base footprint, so the ES cut reaches session. **ACCEPT-OVERRIDE** as b9eca1a (code landed together with records). Lesson: the cells128 win needs the base VGPR/LDS footprint; v1's 56-60 VGPRs were the tax.

@@ -1458,6 +1458,7 @@ static int demoRun(void *demoCtx)
     uint32_t frameBatchCount = ~0u; // ~0u => one batch spanning the whole working set
     uint32_t outBudgetBytes     = 0; // 0 => decode each batch in one request; N => partial decode, N output bytes per request
     uint32_t outSlots           = 0; // 0 => zstdgpu_PartialDecodeBlockSlotCount; N => N block slots per partial-decode request
+    uint32_t slotsPerMiBArg     = 0; // 0 => the session's default block-slot allowance; N => N block slots per MiB of each dispatch's output budget
     uint32_t zstdOffs = 0;
 
     {
@@ -1475,6 +1476,7 @@ static int demoRun(void *demoCtx)
             bool nextZstdOffs = false;
             bool nextOutKb = false;
             bool nextOutSlots = false;
+            bool nextSlotsPerMiB = false;
             bool badArg = false;
             for (argi = 1; argi < argc; ++argi)
             {
@@ -1504,7 +1506,7 @@ static int demoRun(void *demoCtx)
                     nextGpuVenId = false;
                     nextGpuDevId = false;
                 }
-                else if (nextRepCount || nextPrfLevel || nextMinFrame || nextMaxFrame || nextFrameBatchCount || nextZstdOffs || nextOutKb || nextOutSlots)
+                else if (nextRepCount || nextPrfLevel || nextMinFrame || nextMaxFrame || nextFrameBatchCount || nextZstdOffs || nextOutKb || nextOutSlots || nextSlotsPerMiB)
                 {
                     errno = 0;
                     wchar_t *end = NULL;
@@ -1536,8 +1538,15 @@ static int demoRun(void *demoCtx)
                         }
                         else if (nextOutSlots)
                             outSlots = value;
+                        else if (nextSlotsPerMiB)
+                        {
+                            if (0 == value)
+                                badArg = true;
+                            else
+                                slotsPerMiBArg = value;
+                        }
                     }
-                    else if (nextOutKb || nextOutSlots)
+                    else if (nextOutKb || nextOutSlots || nextSlotsPerMiB)
                     {
                         badArg = true;
                     }
@@ -1550,6 +1559,7 @@ static int demoRun(void *demoCtx)
                     nextZstdOffs = false;
                     nextOutKb = false;
                     nextOutSlots = false;
+                    nextSlotsPerMiB = false;
                 }
                 else if (0 == wcscmp(argv[argi], L"--chk-gpu"))
                 {
@@ -1637,6 +1647,10 @@ static int demoRun(void *demoCtx)
                 {
                     nextOutSlots = true;
                 }
+                else if (0 == wcscmp(argv[argi], L"--slots-per-mib"))
+                {
+                    nextSlotsPerMiB = true;
+                }
                 else if (0 == wcscmp(argv[argi], L"--zst-ofs"))
                 {
                     nextZstdOffs = true;
@@ -1668,10 +1682,10 @@ static int demoRun(void *demoCtx)
             }
             /*
              *  --force-est-blk drops the exact block counts of the host pre-scan. A session always
-             *  sizes its per-type block slots from the default allowance (or --out-slots), so this
-             *  no longer changes session sizing. On a dispatch with more blocks of a type than the
-             *  allowance, the decode is WRONG -- it must say so through the frame status buffer
-             *  rather than exiting 0 with corrupt output.
+             *  sizes its per-type block slots from the default allowance (or --out-slots /
+             *  --slots-per-mib), so this no longer changes session sizing. On a dispatch with more
+             *  blocks of a type than the allowance, the decode is WRONG -- it must say so through
+             *  the frame status buffer rather than exiting 0 with corrupt output.
              */
             if (forceEstBlk)
             {
@@ -1693,6 +1707,18 @@ static int demoRun(void *demoCtx)
             if (0 != outSlots && 0 == outBudgetBytes)
             {
                 debugPrint(L"[ERROR] '--out-slots' needs '--out-kb': it sets the block slots of each partial-decode request.\n");
+                ctx->retv = 1;
+                return 0;
+            }
+            if (0 != slotsPerMiBArg && 0 != outSlots)
+            {
+                debugPrint(L"[ERROR] '--slots-per-mib' cannot be combined with '--out-slots'.\n");
+                ctx->retv = 1;
+                return 0;
+            }
+            if (0 != slotsPerMiBArg && (perStage || !(ssm || seqCnt || 0 != outBudgetBytes)))
+            {
+                debugPrint(L"[ERROR] '--slots-per-mib' needs a session: '--ssm', '--seq-cnt' or '--out-kb', without '--per-stage'.\n");
                 ctx->retv = 1;
                 return 0;
             }
@@ -1732,9 +1758,9 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--run-cnt <count>         [Optional] The number of times to repeat the experiment.\n");
                 debugPrint(L"\t--blk-cnt                 [Optional] Uses SetupFrameInfoConstants path (user-specified block counts from CPU pre-scan).\n");
     debugPrint(L"\t--force-est-blk           [Optional, diagnostic] Requires '--ssm'; drops the exact block counts of the pre-scan.\n");
-    debugPrint(L"\t                                     The session already sizes from the default block-slot allowance (or\n");
-    debugPrint(L"\t                                     --out-slots), so this changes nothing there. Never use for real work.\n");
-                debugPrint(L"\t--seq-cnt                 [Optional] Merges all stages into single submission (implies --blk-cnt). With --per-stage (and without --out-kb), also uses SetupBlockInfoConstants so no stage needs a counter readback. Unless --per-stage is set, any of --ssm, --seq-cnt or --out-kb decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself. The session uses the library's default block-slot allowance unless --out-slots is set.\n");
+    debugPrint(L"\t                                     The session already sizes from the default block-slot allowance (or --out-slots /\n");
+    debugPrint(L"\t                                     --slots-per-mib), so this changes nothing there. Never use for real work.\n");
+                debugPrint(L"\t--seq-cnt                 [Optional] Merges all stages into single submission (implies --blk-cnt). With --per-stage (and without --out-kb), also uses SetupBlockInfoConstants so no stage needs a counter readback. Unless --per-stage is set, any of --ssm, --seq-cnt or --out-kb decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself. The session uses the library's default block-slot allowance unless --out-slots or --slots-per-mib is set.\n");
                 debugPrint(L"\t--per-stage               [Optional] Submits stage by stage (zstdgpu_SubmitWithExternalMemory per stage) even when no stage needs a readback, e.g. with --seq-cnt. Cannot be combined with --ssm.\n");
                 debugPrint(L"\t--prf-lvl <0, 1, 2>       [Optional] Chooses the level of profiling: 0 - overall bandwidth in GB/s, 1 - stage cost, 2 - internal pass cost.\n");
                 debugPrint(L"\t--idx-{min,max} <number>  [Optional] Chooses the {minimal, maximal} index of the frame to decompress in multi-frame .zst file. Both values are clamped to the number of available frames.\n");
@@ -1742,10 +1768,11 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--zst-ofs <byte count>    [Optional] When loading .zst file is appended to a buffer with <byte count> bytes. (Useful for testing large buffer sizes)  \n");
                 debugPrint(L"\t--out-frm                 [Optional] Outputs decompressed frames to files with <source_name.frame_N> name.\n");
                 debugPrint(L"\t--out-csv <path to .csv>  [Optional] Outputs performance information into CSV file.\n");
-                debugPrint(L"\t--ssm                     [Optional] Forces single-submission mode. Decodes through a session sized by the library's default block-slot allowance (or --out-slots) and a provable literal/sequence scratch bound derived from the decompressed size.\n");
+                debugPrint(L"\t--ssm                     [Optional] Forces single-submission mode. Decodes through a session sized by the library's default block-slot allowance (or --out-slots / --slots-per-mib) and a provable literal/sequence scratch bound derived from the decompressed size.\n");
                 debugPrint(L"\t--warmup                  [Optional] Runs a fixed warmup period (~10s) before measuring; warmup runs are excluded from the [PERF] stdout statistics.\n");
                 debugPrint(L"\t--out-kb <KB>             [Optional] Partial decode: each request produces at most <KB> KiB of output (plus the block that crosses the limit), resuming a frame across requests (zstdgpu_SetupPartialDecode; without --per-stage, the session's output budget per dispatch). Requests are planned from frame sizes only. With --chk-gpu, every frame is compared with the reference after its batch's last request.\n");
                 debugPrint(L"\t--out-slots <count>       [Optional] With --out-kb, the block slots of every request (default: zstdgpu_PartialDecodeBlockSlotCount; with a session, roughly the slots of each dispatch). Content with more blocks than that per request reports BlockCountExceeded.\n");
+                debugPrint(L"\t--slots-per-mib <count>   [Optional] Session only: the block slots per MiB of each dispatch's output budget, instead of the library default. Cannot be combined with --out-slots or --per-stage. Content with more blocks of a type than that reports BlockCountExceeded.\n");
                 if (badArg)
                 {
                     ctx->retv = 1;
@@ -2105,14 +2132,18 @@ static int demoRun(void *demoCtx)
         // Without --out-kb a dispatch covers the largest batch, so every batch takes one dispatch.
         const uint32_t sessionBudget = (0 != outBudgetBytes) ? outBudgetBytes : zstdgpu_MinU32(maxBatchDecompBytes, kzstdgpu_MaxSessionOutputBudgetBytes);
 
-        // The block-slot allowance: --out-slots, otherwise the library default, as for a caller that cannot parse the
-        // content (e.g. DirectStorage). The host pre-scan's exact block counts are deliberately not used here.
+        // The block-slot allowance: --out-slots or --slots-per-mib, otherwise the library default, as for a caller that
+        // cannot parse the content (e.g. DirectStorage). The host pre-scan's exact block counts are deliberately not used here.
         const uint64_t slotTarget = outSlots;
         uint32_t slotsPerMiB = 0;
         if (0 != slotTarget)
         {
             const uint64_t perMiB = (slotTarget * (1u << 20) + sessionBudget - 1u) / sessionBudget;
             slotsPerMiB = (perMiB > 0xffffffffull) ? 0xffffffffu : (uint32_t)perMiB;
+        }
+        if (0 != slotsPerMiBArg)
+        {
+            slotsPerMiB = slotsPerMiBArg;
         }
 
         static const uint32_t kSessionBatchesInFlight = 2;

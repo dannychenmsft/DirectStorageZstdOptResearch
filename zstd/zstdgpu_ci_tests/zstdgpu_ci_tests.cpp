@@ -18,6 +18,9 @@
 //     - D3D12DebugLayerSeq : --chk-gpu --d3d-dbg --seq-cnt  (skipped on ARM)
 //   The demo always decodes into caller-supplied (external) heaps, so no scenario
 //   needs a memory-mode flag.
+//   Fuzz files (a 'fuzz' path component) in the --seq-cnt scenarios, GbvSeq included,
+//   also get --slots-per-mib 6144 (6 block slots per KiB): fuzz content is block-dense
+//   and the library's default allowance (1 slot per 8 KiB) under-counts its blocks.
 //
 //   ZstdGpuDemoTests — per-file scenarios (one .zst file per parameter):
 //
@@ -963,6 +966,14 @@ std::vector<std::string> BuildCorrectnessArgs(
     for (const auto& flag : scenarioFlags)
     {
         args.push_back(flag);
+    }
+    // Fuzz content is block-dense: the library's default allowance (1 block
+    // slot per 8 KiB) under-counts its blocks, so give it 6 slots per KiB.
+    if (IsFuzzContent(zstFile) &&
+        std::find(scenarioFlags.begin(), scenarioFlags.end(), "--seq-cnt") != scenarioFlags.end())
+    {
+        args.push_back("--slots-per-mib");
+        args.push_back("6144");
     }
     return args;
 }

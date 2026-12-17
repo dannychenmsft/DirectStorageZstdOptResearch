@@ -70,6 +70,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad128.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad64.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad32.h"
+#include "ZstdGpuDecompressSequences_SingleStream_FseArena32.h"
 #include "ZstdGpuExecuteSequences128.h"
 #include "ZstdGpuExecuteSequences64.h"
 #include "ZstdGpuExecuteSequences32.h"
@@ -586,6 +587,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_SingleStream_ScalarFseLoad128,   L"Decompress Sequences (Single-Stream, Scalar FSE Load, TG Size=128)")  \
     ZSTDGPU_KERNEL(DecompressSequences_SingleStream_ScalarFseLoad64 ,   L"Decompress Sequences (Single-Stream, Scalar FSE Load, TG Size= 64)")  \
     ZSTDGPU_KERNEL(DecompressSequences_SingleStream_ScalarFseLoad32 ,   L"Decompress Sequences (Single-Stream, Scalar FSE Load, TG Size= 32)")  \
+    ZSTDGPU_KERNEL(DecompressSequences_SingleStream_FseArena32      ,   L"Decompress Sequences (Single-Stream, FSE Arena, TG Size= 32)")        \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4                ,   L"Decompress Sequences (Multi-Stream, Streams= 4)")                     \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8                ,   L"Decompress Sequences (Multi-Stream, Streams= 8)")                     \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8_LdsOutCache_128,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=8, LDS Out Cache=128 Sequences)")    \
@@ -770,6 +772,11 @@ struct zstdgpu_PersistentContextImpl
     d3d12aid_ComputeRsPs    DecompressSequencesFseArena;
     ID3D12CommandSignature *DecompressSequencesFseArena_CmdSig;
     uint32_t                DecompressSequencesFseArena_StreamsPerGroup;
+    // Arena-backed kernel for arena batches of fewer than `kzstdgpu_FseArena_SmallBatchFrameCount` frames; NULL on
+    // adapters that use `DecompressSequencesFseArena` for every arena batch.
+    d3d12aid_ComputeRsPs    DecompressSequencesFseArenaSmall;
+    ID3D12CommandSignature *DecompressSequencesFseArenaSmall_CmdSig;
+    uint32_t                DecompressSequencesFseArenaSmall_StreamsPerGroup;
 
     d3d12aid_ComputeRsPs    PrefixSumInclusive;
     ID3D12CommandSignature *PrefixSumInclusive_CmdSig;
@@ -822,6 +829,9 @@ struct zstdgpu_PerRequestContextImpl
     d3d12aid_ComputeRsPs    DecompressSequencesFseArena;
     ID3D12CommandSignature *DecompressSequencesFseArena_CmdSig;
     uint32_t                DecompressSequencesFseArena_StreamsPerGroup;
+    d3d12aid_ComputeRsPs    DecompressSequencesFseArenaSmall;
+    ID3D12CommandSignature *DecompressSequencesFseArenaSmall_CmdSig;
+    uint32_t                DecompressSequencesFseArenaSmall_StreamsPerGroup;
     d3d12aid_ComputeRsPs    PrefixSumInclusive;
     ID3D12CommandSignature *PrefixSumInclusive_CmdSig;
     bool                    executeIndirectWorkaround;
@@ -928,8 +938,30 @@ static bool zstdgpu_UsesFseArenaKernel(const zstdgpu_PerRequestContextImpl *req)
     return 0 != zstdgpu_GetBatchFseArenaStreamCapacity(req);
 }
 
-// The arena-backed [Decompress Sequences] kernel shares the default kernel's SRT.
+// Arena batches of fewer frames than this use the small-batch arena kernel where the adapter has one. The host
+// does not know a request's block count in every submission mode, so the frame count stands in for it.
+static const uint32_t kzstdgpu_FseArena_SmallBatchFrameCount = 1024;
+
+static bool zstdgpu_UsesSmallBatchFseArenaKernel(const zstdgpu_PerRequestContextImpl *req)
+{
+    return NULL != req->DecompressSequencesFseArenaSmall.ps
+        && req->zstdFrameCount < kzstdgpu_FseArena_SmallBatchFrameCount
+        && zstdgpu_UsesFseArenaKernel(req);
+}
+
+// Streams per group of the [Decompress Sequences] kernel the current batch dispatches.
+static uint32_t zstdgpu_GetDecompressSequencesStreamsPerGroup(const zstdgpu_PerRequestContextImpl *req)
+{
+    if (zstdgpu_UsesSmallBatchFseArenaKernel(req))
+        return req->DecompressSequencesFseArenaSmall_StreamsPerGroup;
+    if (zstdgpu_UsesFseArenaKernel(req))
+        return req->DecompressSequencesFseArena_StreamsPerGroup;
+    return req->DecompressSequences_StreamsPerGroup;
+}
+
+// The arena-backed [Decompress Sequences] kernels share the default kernel's SRT.
 static const uint32_t kzstdgpu_SrtConstsRootSlot_DecompressSequencesFseArena = kzstdgpu_SrtConstsRootSlot_DecompressSequences;
+static const uint32_t kzstdgpu_SrtConstsRootSlot_DecompressSequencesFseArenaSmall = kzstdgpu_SrtConstsRootSlot_DecompressSequences;
 
 // The inclusive PrefixSum variant shares the PrefixSum SRT.
 static const uint32_t kzstdgpu_SrtConstsRootSlot_PrefixSumInclusive = kzstdgpu_SrtConstsRootSlot_PrefixSum;
@@ -993,11 +1025,13 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             ZSTDGPU_RUNTIME_KERNEL_LIST_SPECIALISED()
         #undef ZSTDGPU_KERNEL
         const zstdgpu_CompiledShader *shaderDecompressSequencesFseArena = NULL;
+        const zstdgpu_CompiledShader *shaderDecompressSequencesFseArenaSmall = NULL;
         const zstdgpu_CompiledShader *shaderPrefixSumInclusive = ZSTDGPU_KERNEL_GET(PrefixSumInclusive);
 
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
         context->DecompressSequencesFseArena_StreamsPerGroup = 0;
+        context->DecompressSequencesFseArenaSmall_StreamsPerGroup = 0;
         // Certain GPUs don't honor root constants set on the command list for an indirect dispatch whose
         // command signature also sets root constants, so every indirect dispatch uses a dispatch-only
         // command signature (see zstdgpu_DispatchExecuteIndirectWorkaround).
@@ -1031,6 +1065,10 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_4_LdsOutCache_32);
             context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
             context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
+            // Arena batches of few frames, such as a session's, leave the GPU underoccupied, where one stream per
+            // group decodes faster. The arena keeps the capacity sized for the multi-stream kernel.
+            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArenaSmall, DecompressSequences_SingleStream_FseArena32);
+            context->DecompressSequencesFseArenaSmall_StreamsPerGroup = 1;
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }
         else if (desc.VendorId == 0x10de)
@@ -1097,18 +1135,23 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             ZSTDGPU_DISPATCH32_CMD_SIG_LIST()
         #undef ZSTDGPU_DISPATCH32_CMD_SIG
 
-        context->DecompressSequencesFseArena.rs = NULL;
-        context->DecompressSequencesFseArena.ps = NULL;
-        context->DecompressSequencesFseArena_CmdSig = NULL;
-        if (NULL != shaderDecompressSequencesFseArena)
-        {
-            d3d12aid_ComputeRsPs_Create(&context->DecompressSequencesFseArena, device, shaderDecompressSequencesFseArena->code, shaderDecompressSequencesFseArena->size);
-            context->DecompressSequencesFseArena.rs->SetName(shaderDecompressSequencesFseArena->desc);
-            context->DecompressSequencesFseArena.ps->SetName(shaderDecompressSequencesFseArena->desc);
-
-            dispatchArgDesc[0].Constant.RootParameterIndex = kzstdgpu_SrtConstsRootSlot_DecompressSequencesFseArena;
-            D3D12AID_CHECK(device->CreateCommandSignature(&cmdSigDesc, context->DecompressSequencesFseArena.rs, D3D12AID_IID_PPV_ARGS(&context->DecompressSequencesFseArena_CmdSig)));
-        }
+        // Optional kernels: NULL when the adapter does not use them.
+        #define ZSTDGPU_OPTIONAL_KERNEL_CREATE(name)                                                                \
+            context->name.rs = NULL;                                                                                \
+            context->name.ps = NULL;                                                                                \
+            context->name##_CmdSig = NULL;                                                                          \
+            if (NULL != shader##name)                                                                               \
+            {                                                                                                       \
+                d3d12aid_ComputeRsPs_Create(&context->name, device, shader##name->code, shader##name->size);        \
+                context->name.rs->SetName(shader##name->desc);                                                      \
+                context->name.ps->SetName(shader##name->desc);                                                      \
+                                                                                                                    \
+                dispatchArgDesc[0].Constant.RootParameterIndex = kzstdgpu_SrtConstsRootSlot_##name;                 \
+                D3D12AID_CHECK(device->CreateCommandSignature(&cmdSigDesc, context->name.rs, D3D12AID_IID_PPV_ARGS(&context->name##_CmdSig))); \
+            }
+        ZSTDGPU_OPTIONAL_KERNEL_CREATE(DecompressSequencesFseArena)
+        ZSTDGPU_OPTIONAL_KERNEL_CREATE(DecompressSequencesFseArenaSmall)
+        #undef ZSTDGPU_OPTIONAL_KERNEL_CREATE
 
         d3d12aid_ComputeRsPs_Create(&context->PrefixSumInclusive, device, shaderPrefixSumInclusive->code, shaderPrefixSumInclusive->size);
         context->PrefixSumInclusive.rs->SetName(shaderPrefixSumInclusive->desc);
@@ -1135,6 +1178,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPersistentContext(void **outMemoryBlock, uin
             ZSTDGPU_RUNTIME_KERNEL_LIST()
         #undef ZSTDGPU_KERNEL
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->DecompressSequencesFseArena);
+        d3d12aid_ComputeRsPs_Release(&inPersistentContext->DecompressSequencesFseArenaSmall);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->PrefixSumInclusive);
 
         D3D12AID_SAFE_RELEASE(inPersistentContext->dispatchCmdSig);
@@ -1143,6 +1187,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPersistentContext(void **outMemoryBlock, uin
             ZSTDGPU_DISPATCH32_CMD_SIG_LIST()
         #undef ZSTDGPU_DISPATCH32_CMD_SIG
         D3D12AID_SAFE_RELEASE(inPersistentContext->DecompressSequencesFseArena_CmdSig);
+        D3D12AID_SAFE_RELEASE(inPersistentContext->DecompressSequencesFseArenaSmall_CmdSig);
         D3D12AID_SAFE_RELEASE(inPersistentContext->PrefixSumInclusive_CmdSig);
 
         D3D12AID_SAFE_RELEASE(inPersistentContext->device);
@@ -1205,6 +1250,15 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
             context->DecompressSequencesFseArena.rs->AddRef();
             context->DecompressSequencesFseArena.ps->AddRef();
             context->DecompressSequencesFseArena_CmdSig->AddRef();
+        }
+        context->DecompressSequencesFseArenaSmall = persistentContext->DecompressSequencesFseArenaSmall;
+        context->DecompressSequencesFseArenaSmall_CmdSig = persistentContext->DecompressSequencesFseArenaSmall_CmdSig;
+        context->DecompressSequencesFseArenaSmall_StreamsPerGroup = persistentContext->DecompressSequencesFseArenaSmall_StreamsPerGroup;
+        if (NULL != context->DecompressSequencesFseArenaSmall.ps)
+        {
+            context->DecompressSequencesFseArenaSmall.rs->AddRef();
+            context->DecompressSequencesFseArenaSmall.ps->AddRef();
+            context->DecompressSequencesFseArenaSmall_CmdSig->AddRef();
         }
         context->PrefixSumInclusive = persistentContext->PrefixSumInclusive;
         context->PrefixSumInclusive_CmdSig = persistentContext->PrefixSumInclusive_CmdSig;
@@ -1289,6 +1343,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPerRequestContext(void **outMemoryBlock, uin
             ZSTDGPU_RUNTIME_KERNEL_LIST()
         #undef ZSTDGPU_KERNEL
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->DecompressSequencesFseArena);
+        d3d12aid_ComputeRsPs_Release(&inPerRequestContext->DecompressSequencesFseArenaSmall);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->PrefixSumInclusive);
 
         D3D12AID_SAFE_RELEASE(inPerRequestContext->dispatchCmdSig);
@@ -1297,6 +1352,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPerRequestContext(void **outMemoryBlock, uin
             ZSTDGPU_DISPATCH32_CMD_SIG_LIST()
         #undef ZSTDGPU_DISPATCH32_CMD_SIG
         D3D12AID_SAFE_RELEASE(inPerRequestContext->DecompressSequencesFseArena_CmdSig);
+        D3D12AID_SAFE_RELEASE(inPerRequestContext->DecompressSequencesFseArenaSmall_CmdSig);
         D3D12AID_SAFE_RELEASE(inPerRequestContext->PrefixSumInclusive_CmdSig);
 
         D3D12AID_SAFE_RELEASE(inPerRequestContext->device);
@@ -3428,7 +3484,7 @@ void zstdgpu_SubmitStage1(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         uint32_t limRaw, limRle, limCmp, limLit, limSeq;
         zstdgpu_GetCountLimits(&limRaw, &limRle, &limCmp, &limLit, &limSeq, req);
         zstdgpu_Bind_UpdateDispatchArgs(cmdList, req->srts, req->resData.gpuOnly,
-            zstdgpu_UsesFseArenaKernel(req) ? req->DecompressSequencesFseArena_StreamsPerGroup : req->DecompressSequences_StreamsPerGroup,
+            zstdgpu_GetDecompressSequencesStreamsPerGroup(req),
             1 /* stage */,
             limCmp,
             limRaw,
@@ -3798,7 +3854,18 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
             cmdList->ResourceBarrier(_countof(barriers), barriers);
         }
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
-        if (zstdgpu_UsesFseArenaKernel(req))
+        if (zstdgpu_UsesSmallBatchFseArenaKernel(req))
+        {
+            // Same SRT as the default kernel: only the pipeline differs.
+            zstdgpu_Srts srts = req->srts;
+            srts.DecompressSequences = req->DecompressSequencesFseArenaSmall;
+            zstdgpu_Bind_DecompressSequences_Stage2(cmdList, srts, req->resData.gpuOnly, req->resInfo.FseArena_StreamCount, zstdgpu_ArenaTopDwords(&req->resInfo));
+
+            ZSTDGPU_KERNEL_SCOPE(DecompressSequences, cmdList,
+                zstdgpu_DispatchIndirect(cmdList, DecompressSequencesFseArenaSmall, DecompressSequences);
+            );
+        }
+        else if (zstdgpu_UsesFseArenaKernel(req))
         {
             // Same SRT as the default kernel: only the pipeline differs.
             zstdgpu_Srts srts = req->srts;

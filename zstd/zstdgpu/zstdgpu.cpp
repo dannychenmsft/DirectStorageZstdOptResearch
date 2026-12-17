@@ -938,9 +938,10 @@ static bool zstdgpu_UsesFseArenaKernel(const zstdgpu_PerRequestContextImpl *req)
     return 0 != zstdgpu_GetBatchFseArenaStreamCapacity(req);
 }
 
-// Arena batches of fewer frames than this use the small-batch arena kernel where the adapter has one. The host
-// does not know a request's block count in every submission mode, so the frame count stands in for it.
-static const uint32_t kzstdgpu_FseArena_SmallBatchFrameCount = 1024;
+// Arena batches of fewer frames than this use the small-batch arena kernel where the adapter has one; larger
+// batches keep enough streams in flight for the multi-stream arena kernel to decode faster. The host does not
+// know a request's block count in every submission mode, so the frame count stands in for it.
+static const uint32_t kzstdgpu_FseArena_SmallBatchFrameCount = 384;
 
 static bool zstdgpu_UsesSmallBatchFseArenaKernel(const zstdgpu_PerRequestContextImpl *req)
 {

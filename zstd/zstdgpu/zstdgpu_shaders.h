@@ -3694,237 +3694,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream(ZSTDGPU_PARAM_IN
     //ZSTDGPU_ASSERT(bitBuffer.hadlastrefill && bitBuffer.bitcnt == 0);
 }
 
-// LDS partitioning macro lists for sequence decompression with in-LDS FSE caching
-#ifndef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-#define kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache 1
-#define kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF 1
-#endif
-
-#if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-#define ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(base, size) \
-    ZSTDGPU_LDS_SIZE(size)                                              \
-    ZSTDGPU_LDS_BASE(base)                                              \
-    ZSTDGPU_LDS_REGION(FsePackedLLen   , kzstdgpu_FseElemMaxCount_LLen) \
-    ZSTDGPU_LDS_REGION(FsePackedMLen   , kzstdgpu_FseElemMaxCount_MLen) \
-    ZSTDGPU_LDS_REGION(FsePackedOffs   , kzstdgpu_FseElemMaxCount_Offs)
-
-#include "zstdgpu_lds_decl_size.h"
-ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(0, DecompressSequences_SingleStream_LdsFseCache);
-#include "zstdgpu_lds_decl_undef.h"
-#endif
-
-static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize)
-{
-#if kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-    ZSTDGPU_UNUSED(threadId);
-    ZSTDGPU_UNUSED(tgSize);
-#endif
-
-    const uint32_t seqStreamIdx = groupId;
-    const uint32_t seqStreamCnt = srt.inCounters[0].Seq_Streams;
-    const uint32_t cmpBlockCnt = srt.inCounters[0].Blocks_CMP;
-
-    if (seqStreamIdx >= seqStreamCnt)
-        return;
-
-    if (0 != zstdgpu_DecompressSequences_HandleEmptyStream(srt, seqStreamIdx, seqStreamCnt))
-        return;
-
-    const zstdgpu_SeqStreamInfo seqRef = zstdgpu_LoadSeqStreamInfo(srt, seqStreamIdx);
-
-     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
-    const uint32_t literalSize = srt.inoutBlockSizePrefix[seqRef.blockId];
-    // uint32_t totalSize = 0;
-    uint32_t totalMLen = 0;
-
-    uint32_t offset1, offset2, offset3;
-    zstdgpu_SequenceOffsets_Init(offset1, offset2, offset3);
-
-    const uint32_t startLLen = zstdgpu_ComputeFseDataStartFromFseIndexLLen(seqRef.fseLLen, cmpBlockCnt);
-    const uint32_t startOffs = zstdgpu_ComputeFseDataStartFromFseIndexOffs(seqRef.fseOffs, cmpBlockCnt);
-    const uint32_t startMLen = zstdgpu_ComputeFseDataStartFromFseIndexMLen(seqRef.fseMLen, cmpBlockCnt);
-
-    const zstdgpu_OffsetAndSize dst = zstdgpu_GetSequenceStartAndCount(srt, seqStreamIdx, seqStreamCnt);
-
-#if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-    #include "zstdgpu_lds_decl_base.h"
-    ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(0, DecompressSequences_SingleStream_LdsFseCache);
-    #include "zstdgpu_lds_decl_undef.h"
-
-    #define ZSTDGPU_PRELOAD_FSE_INTO_LDS(name)                                                                  \
-    {                                                                                                           \
-        const uint32_t fseAccuracyLog2 = srt.inFseInfos[seqRef.fse##name].fseProbCountAndAccuracyLog2 >> 8;     \
-        const uint32_t fseElemCount = 1u << fseAccuracyLog2;                                                    \
-        ZSTDGPU_FOR_WORK_ITEMS(i, fseElemCount, threadId, tgSize)                                               \
-        {                                                                                                       \
-            zstdgpu_LdsStoreU32(GS_FsePacked##name + i, srt.inFseElems[start##name + i]);                       \
-        }                                                                                                       \
-    }
-
-    ZSTDGPU_PRELOAD_FSE_INTO_LDS(LLen)
-    ZSTDGPU_PRELOAD_FSE_INTO_LDS(Offs)
-    ZSTDGPU_PRELOAD_FSE_INTO_LDS(MLen)
-    #undef ZSTDGPU_PRELOAD_FSE_INTO_LDS
-
-    GroupMemoryBarrierWithGroupSync();
-#endif
-
-    // The rest of the shader should be scalar. Ideally the compiler should emit mostly scalar instructions,
-    // but this may help it, or deactivate unnecessary lanes for instructions with no scalar counterpart (LDS loads).
-    if (threadId != 0)
-    {
-        return;
-    }
-
-        #ifdef ZSTDGPU_BACKWARD_BITBUF
-        #   error `ZSTDGPU_BACKWARD_BITBUF` must not be defined.
-        #endif
-
-    zstdgpu_Backward_BitBuffer_V0 bitBuffer;
-    #define ZSTDGPU_BACKWARD_BITBUF(method) zstdgpu_Backward_BitBuffer_V0_##method
-    ZSTDGPU_BACKWARD_BITBUF(InitWithSegment)(bitBuffer, srt.inCompressedData, seqRef.src);
-
-    const uint32_t initBitcntLLen = srt.inFseInfos[seqRef.fseLLen].fseProbCountAndAccuracyLog2 >> 8;
-    const uint32_t initBitcntOffs = srt.inFseInfos[seqRef.fseOffs].fseProbCountAndAccuracyLog2 >> 8;
-    const uint32_t initBitcntMLen = srt.inFseInfos[seqRef.fseMLen].fseProbCountAndAccuracyLog2 >> 8;
-
-    ZSTDGPU_BACKWARD_BITBUF(Refill)(bitBuffer, initBitcntLLen + initBitcntOffs + initBitcntMLen);
-
-    uint32_t stateLLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntLLen);
-    uint32_t stateOffs = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntOffs);
-    uint32_t stateMLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntMLen);
-
-        uint32_t i         = dst.offs;
-    const uint32_t outputEnd = dst.offs + dst.size;
-
-    // NOTE: The single-stream decoder runs the entire FSE recurrence on one thread,
-    // prefetching the next FSE elements before storing the current ones to overlap load latency.
-    #if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-    #   define ZSTDGPU_SS_FSE_LLEN(s) zstdgpu_LdsLoadU32(GS_FsePackedLLen + (s))
-    #   define ZSTDGPU_SS_FSE_OFFS(s) zstdgpu_LdsLoadU32(GS_FsePackedOffs + (s))
-    #   define ZSTDGPU_SS_FSE_MLEN(s) zstdgpu_LdsLoadU32(GS_FsePackedMLen + (s))
-    #else
-    #   define ZSTDGPU_SS_FSE_LLEN(s) srt.inFseElems[startLLen + (s)]
-    #   define ZSTDGPU_SS_FSE_OFFS(s) srt.inFseElems[startOffs + (s)]
-    #   define ZSTDGPU_SS_FSE_MLEN(s) srt.inFseElems[startMLen + (s)]
-    #endif
-
-    uint32_t packedFseElemLLen = ZSTDGPU_SS_FSE_LLEN(stateLLen);
-    uint32_t packedFseElemOffs = ZSTDGPU_SS_FSE_OFFS(stateOffs);
-    uint32_t packedFseElemMLen = ZSTDGPU_SS_FSE_MLEN(stateMLen);
-
-    for (;;)
-    {
-        uint32_t llen = 0, offs = 0, mlen = 0;
-        zstdgpu_ReadSeqBitsAndDecompress(bitBuffer,
-            zstdgpu_FseElem_Symbol(packedFseElemLLen),
-            zstdgpu_FseElem_Symbol(packedFseElemOffs),
-            zstdgpu_FseElem_Symbol(packedFseElemMLen),
-            llen, offs, mlen, false);
-        offs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, offs, llen);
-
-        /*totalSize += llen + mlen;*/
-        totalMLen += mlen;
-
-        const bool isLastSeq = (i + 1u == outputEnd);
-
-        // Advance the states and prefetch the next symbol's FSE elements ahead of the stores below.
-        if (!isLastSeq)
-        {
-            zstdgpu_ReadExtraBitsAndUpdateState(bitBuffer, packedFseElemLLen, packedFseElemOffs, packedFseElemMLen, stateLLen, stateOffs, stateMLen);
-            packedFseElemLLen = ZSTDGPU_SS_FSE_LLEN(stateLLen);
-            packedFseElemOffs = ZSTDGPU_SS_FSE_OFFS(stateOffs);
-            packedFseElemMLen = ZSTDGPU_SS_FSE_MLEN(stateMLen);
-        }
-
-        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, i)] = zstdgpu_SeqPackDword0(llen, mlen);
-        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, i)] = zstdgpu_SeqPackDword1(mlen, offs);
-
-        if (isLastSeq)
-        {
-            break;
-        }
-        ++i;
-    }
-    #undef ZSTDGPU_SS_FSE_LLEN
-    #undef ZSTDGPU_SS_FSE_OFFS
-    #undef ZSTDGPU_SS_FSE_MLEN
-    ZSTDGPU_ASSERT(bitBuffer.hadlastrefill && bitBuffer.bitcnt == 0);
-    #undef ZSTDGPU_BACKWARD_BITBUF
-
-    // NOTE(pamartis): update block size adding `totalMLen` bytes on top
-    srt.inoutBlockSizePrefix[seqRef.blockId] = totalMLen + literalSize;
-    srt.inoutPerSeqStreamFinalOffset1[seqStreamIdx] = offset1;
-    srt.inoutPerSeqStreamFinalOffset2[seqStreamIdx] = offset2;
-    srt.inoutPerSeqStreamFinalOffset3[seqStreamIdx] = offset3;
-}
-
-#ifdef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF
-#undef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF
-#undef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
-#endif
-
-// LDS partitioning macro lists for sequence decompression with in-LDS output caching
-// Cache stores kzstdgpu_DecompressSequences_LdsStoreCache_DwCount triplets (llen, mlen, offs) per stream, laid out as 3 SoA regions.
-// Bank conflicts are avoided via index swizzling
-// With the FSE arena, the caches double as the FSE table build's LDS before decoding starts. The arena
-// adds no LDS of its own: at 12 KB per group, a single extra dword drops NVIDIA Ada from 7 to 6 resident groups.
-#define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(base, size)      \
-    ZSTDGPU_LDS_SIZE(size)                                              \
-    ZSTDGPU_LDS_BASE(base)                                              \
-    ZSTDGPU_LDS_REGION(LLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
-    ZSTDGPU_LDS_REGION(MLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
-    ZSTDGPU_LDS_REGION(OffsCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount)
-
-#ifndef kzstdgpu_DecompressSequences_LdsStoreCache_DwCount
-#define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount 64
-#define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount_UNDEF 1
-#endif
-
-#ifndef kzstdgpu_DecompressSequences_StreamsPerTG
-#define kzstdgpu_DecompressSequences_StreamsPerTG (kzstdgpu_TgSizeX_DecompressSequences / kzstdgpu_DecompressSequences_ThreadsPerStream)
-#define kzstdgpu_DecompressSequences_StreamsPerTG_UNDEF 1
-#endif
-
-#ifndef kzstdgpu_DecompressSequences_ThreadsPerStream
-#define kzstdgpu_DecompressSequences_ThreadsPerStream 4
-#define kzstdgpu_DecompressSequences_ThreadsPerStream_UNDEF 1
-#endif
-
-// Whether the kernel builds its LL/OF/ML decode tables in the FSE arena (1, the default) or reads the
-// tables [Init FSE Tables] persisted in FseElems (0).
-#ifndef kzstdgpu_DecompressSequences_FseArena
-#define kzstdgpu_DecompressSequences_FseArena 1
-#define kzstdgpu_DecompressSequences_FseArena_UNDEF 1
-#endif
-
-#include "zstdgpu_lds_decl_size.h"
-ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(0, DecompressSequences_MultiStream_LdsOutCache);
-#include "zstdgpu_lds_decl_undef.h"
-
-#if kzstdgpu_DecompressSequences_FseArena
-// Before decoding starts, the store caches hold the group's table build: the FSE index and owner of each
-// build item, the group's arena slot (padded to keep the scratch bank-aligned), then the LDS scratch of each
-// wave that builds tables.
-static const uint32_t kzstdgpu_FseArena_BuildLdsDwCount = 3u * kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount;
-static const uint32_t kzstdgpu_FseArena_BuildSlotDwCount = 32u;
+// FSE arena table build, shared by the arena-backed [Decompress Sequences] kernels.
 // A wave's scratch holds the symbol at each table position, the positive-count symbols, and each symbol's next state.
 static const uint32_t kzstdgpu_FseArena_BuildScratchDwCount = kzstdgpu_MaxCount_FseElems + 2u * kzstdgpu_MaxCount_FseProbs;
-
-static uint32_t zstdgpu_FseArena_LoadFseIdx(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt, uint32_t seqStreamIdx, uint32_t tableType)
-{
-    if (tableType == 0)
-        return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToLLenFseId[seqStreamIdx]);
-    else if (tableType == 1)
-        return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToOffsFseId[seqStreamIdx]);
-    return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToMLenFseId[seqStreamIdx]);
-}
-
-static uint32_t zstdgpu_FseArena_TableOffset(uint32_t tableType)
-{
-    return tableType == 0 ? kzstdgpu_FseArena_StreamOffsetLLen
-                          : (tableType == 1 ? kzstdgpu_FseArena_StreamOffsetOffs : kzstdgpu_FseArena_StreamOffsetMLen);
-}
 
 // Narrows `match`, a mask of the wave's first 32 lanes, to the lanes whose `value` agrees with this lane's in bit `bit`.
 static uint32_t zstdgpu_FseArena_WaveMatchBit(uint32_t match, uint32_t value, uint32_t bit)
@@ -4047,6 +3819,323 @@ static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSe
                 zstdgpu_LdsStoreU32(symbolNext + symbol, next + zstdgpu_CountBitsU32(match));
         }
     }
+}
+
+// LDS partitioning macro lists for sequence decompression with in-LDS FSE caching
+#ifndef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+#define kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache 1
+#define kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF 1
+#endif
+
+#if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(base, size) \
+    ZSTDGPU_LDS_SIZE(size)                                              \
+    ZSTDGPU_LDS_BASE(base)                                              \
+    ZSTDGPU_LDS_REGION(FsePackedLLen   , kzstdgpu_FseElemMaxCount_LLen) \
+    ZSTDGPU_LDS_REGION(FsePackedMLen   , kzstdgpu_FseElemMaxCount_MLen) \
+    ZSTDGPU_LDS_REGION(FsePackedOffs   , kzstdgpu_FseElemMaxCount_Offs)
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(0, DecompressSequences_SingleStream_LdsFseCache);
+#include "zstdgpu_lds_decl_undef.h"
+#endif
+
+// Whether the kernel builds its stream's LL/OF/ML decode tables in an FSE arena slot (1) or reads the
+// tables [Init FSE Tables] persisted in FseElems (0, the default).
+#ifndef kzstdgpu_DecompressSequences_SingleStream_FseArena
+#define kzstdgpu_DecompressSequences_SingleStream_FseArena 0
+#define kzstdgpu_DecompressSequences_SingleStream_FseArena_UNDEF 1
+#endif
+
+#if kzstdgpu_DecompressSequences_SingleStream_FseArena
+#if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+#   error The FSE arena variant reads its tables from the arena and does not cache them in LDS.
+#endif
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_FSE_ARENA_LDS(base, size)            \
+    ZSTDGPU_LDS_SIZE(size)                                                              \
+    ZSTDGPU_LDS_BASE(base)                                                              \
+    ZSTDGPU_LDS_REGION(FseArenaBuildScratch, kzstdgpu_FseArena_BuildScratchDwCount)     \
+    ZSTDGPU_LDS_REGION(FseArenaSlot        , 1)
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_FSE_ARENA_LDS(0, DecompressSequences_SingleStream_FseArenaBuild);
+#include "zstdgpu_lds_decl_undef.h"
+#endif
+
+static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize)
+{
+#if kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+    ZSTDGPU_UNUSED(threadId);
+    ZSTDGPU_UNUSED(tgSize);
+#endif
+
+    const uint32_t seqStreamIdx = groupId;
+    const uint32_t seqStreamCnt = srt.inCounters[0].Seq_Streams;
+    const uint32_t cmpBlockCnt = srt.inCounters[0].Blocks_CMP;
+
+    if (seqStreamIdx >= seqStreamCnt)
+        return;
+
+    if (0 != zstdgpu_DecompressSequences_HandleEmptyStream(srt, seqStreamIdx, seqStreamCnt))
+        return;
+
+    const zstdgpu_SeqStreamInfo seqRef = zstdgpu_LoadSeqStreamInfo(srt, seqStreamIdx);
+
+     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
+    const uint32_t literalSize = srt.inoutBlockSizePrefix[seqRef.blockId];
+    // uint32_t totalSize = 0;
+    uint32_t totalMLen = 0;
+
+    uint32_t offset1, offset2, offset3;
+    zstdgpu_SequenceOffsets_Init(offset1, offset2, offset3);
+
+#if kzstdgpu_DecompressSequences_SingleStream_FseArena
+    #include "zstdgpu_lds_decl_base.h"
+    ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_FSE_ARENA_LDS(0, DecompressSequences_SingleStream_FseArenaBuild);
+    #include "zstdgpu_lds_decl_undef.h"
+
+    // Acquire an arena slot for the stream's tables, as zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache
+    // does for its group's streams; here a slot holds one stream. The early returns above are uniform across the group.
+    const uint32_t arenaSlotCount = srt.fseArenaStreamCount;
+    if (threadId == 0)
+    {
+        uint32_t slot = groupId % arenaSlotCount;
+        for (;;)
+        {
+            const uint32_t slotBit = 1u << (slot & 31u);
+            uint32_t prevBits = 0;
+            InterlockedOr(srt.inoutFseArena[slot >> 5u], slotBit, prevBits);
+            if (0 == (prevBits & slotBit))
+                break;
+            const uint32_t dwordSlotBeg = slot & ~31u;
+            const uint32_t dwordSlotCnt = zstdgpu_MinU32(arenaSlotCount - dwordSlotBeg, 32u);
+            const uint32_t dwordSlotMask = dwordSlotCnt == 32u ? 0xffffffffu : ((1u << dwordSlotCnt) - 1u);
+            const uint32_t freeBits = ~prevBits & dwordSlotMask;
+            if (0 != freeBits)
+                slot = dwordSlotBeg + zstdgpu_FindFirstBitLoU32(freeBits);
+            else
+                slot = (dwordSlotBeg + 32u >= arenaSlotCount) ? 0u : dwordSlotBeg + 32u;
+        }
+        zstdgpu_LdsStoreU32(GS_FseArenaSlot, slot);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint32_t arenaSlot = zstdgpu_LdsLoadU32(GS_FseArenaSlot);
+    const uint32_t arenaSlotBase = zstdgpu_FseArena_HeaderDwCount(srt.fseArenaStreamCount) + arenaSlot * kzstdgpu_FseArena_StreamDwCount;
+    const uint32_t startLLen = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetLLen;
+    const uint32_t startOffs = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetOffs;
+    const uint32_t startMLen = arenaSlotBase + kzstdgpu_FseArena_StreamOffsetMLen;
+
+    // The first wave builds the three tables, one at a time, cooperatively.
+    const uint32_t laneCnt = zstdgpu_MinU32(WaveGetLaneCount(), tgSize);
+    if (0 == WaveReadLaneFirst(threadId / laneCnt))
+    {
+        const uint32_t laneIdx = WaveGetLaneIndex();
+        zstdgpu_FseArena_BuildTable(srt, seqRef.fseLLen, startLLen, GS_FseArenaBuildScratch, laneIdx, laneCnt);
+        zstdgpu_FseArena_BuildTable(srt, seqRef.fseOffs, startOffs, GS_FseArenaBuildScratch, laneIdx, laneCnt);
+        zstdgpu_FseArena_BuildTable(srt, seqRef.fseMLen, startMLen, GS_FseArenaBuildScratch, laneIdx, laneCnt);
+    }
+    AllMemoryBarrierWithGroupSync();
+#else
+    const uint32_t startLLen = zstdgpu_ComputeFseDataStartFromFseIndexLLen(seqRef.fseLLen, cmpBlockCnt);
+    const uint32_t startOffs = zstdgpu_ComputeFseDataStartFromFseIndexOffs(seqRef.fseOffs, cmpBlockCnt);
+    const uint32_t startMLen = zstdgpu_ComputeFseDataStartFromFseIndexMLen(seqRef.fseMLen, cmpBlockCnt);
+#endif
+
+    const zstdgpu_OffsetAndSize dst = zstdgpu_GetSequenceStartAndCount(srt, seqStreamIdx, seqStreamCnt);
+
+#if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+    #include "zstdgpu_lds_decl_base.h"
+    ZSTDGPU_DECOMPRESS_SEQUENCES_SINGLE_STREAM_LDS_FSE_CACHE_LDS(0, DecompressSequences_SingleStream_LdsFseCache);
+    #include "zstdgpu_lds_decl_undef.h"
+
+    #define ZSTDGPU_PRELOAD_FSE_INTO_LDS(name)                                                                  \
+    {                                                                                                           \
+        const uint32_t fseAccuracyLog2 = srt.inFseInfos[seqRef.fse##name].fseProbCountAndAccuracyLog2 >> 8;     \
+        const uint32_t fseElemCount = 1u << fseAccuracyLog2;                                                    \
+        ZSTDGPU_FOR_WORK_ITEMS(i, fseElemCount, threadId, tgSize)                                               \
+        {                                                                                                       \
+            zstdgpu_LdsStoreU32(GS_FsePacked##name + i, srt.inFseElems[start##name + i]);                       \
+        }                                                                                                       \
+    }
+
+    ZSTDGPU_PRELOAD_FSE_INTO_LDS(LLen)
+    ZSTDGPU_PRELOAD_FSE_INTO_LDS(Offs)
+    ZSTDGPU_PRELOAD_FSE_INTO_LDS(MLen)
+    #undef ZSTDGPU_PRELOAD_FSE_INTO_LDS
+
+    GroupMemoryBarrierWithGroupSync();
+#endif
+
+    // The rest of the shader should be scalar. Ideally the compiler should emit mostly scalar instructions,
+    // but this may help it, or deactivate unnecessary lanes for instructions with no scalar counterpart (LDS loads).
+    if (threadId != 0)
+    {
+        return;
+    }
+
+        #ifdef ZSTDGPU_BACKWARD_BITBUF
+        #   error `ZSTDGPU_BACKWARD_BITBUF` must not be defined.
+        #endif
+
+    zstdgpu_Backward_BitBuffer_V0 bitBuffer;
+    #define ZSTDGPU_BACKWARD_BITBUF(method) zstdgpu_Backward_BitBuffer_V0_##method
+    ZSTDGPU_BACKWARD_BITBUF(InitWithSegment)(bitBuffer, srt.inCompressedData, seqRef.src);
+
+    const uint32_t initBitcntLLen = srt.inFseInfos[seqRef.fseLLen].fseProbCountAndAccuracyLog2 >> 8;
+    const uint32_t initBitcntOffs = srt.inFseInfos[seqRef.fseOffs].fseProbCountAndAccuracyLog2 >> 8;
+    const uint32_t initBitcntMLen = srt.inFseInfos[seqRef.fseMLen].fseProbCountAndAccuracyLog2 >> 8;
+
+    ZSTDGPU_BACKWARD_BITBUF(Refill)(bitBuffer, initBitcntLLen + initBitcntOffs + initBitcntMLen);
+
+    uint32_t stateLLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntLLen);
+    uint32_t stateOffs = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntOffs);
+    uint32_t stateMLen = ZSTDGPU_BACKWARD_BITBUF(GetNoRefill)(bitBuffer, initBitcntMLen);
+
+        uint32_t i         = dst.offs;
+    const uint32_t outputEnd = dst.offs + dst.size;
+
+    // NOTE: The single-stream decoder runs the entire FSE recurrence on one thread,
+    // prefetching the next FSE elements before storing the current ones to overlap load latency.
+    #if !kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+    #   define ZSTDGPU_SS_FSE_LLEN(s) zstdgpu_LdsLoadU32(GS_FsePackedLLen + (s))
+    #   define ZSTDGPU_SS_FSE_OFFS(s) zstdgpu_LdsLoadU32(GS_FsePackedOffs + (s))
+    #   define ZSTDGPU_SS_FSE_MLEN(s) zstdgpu_LdsLoadU32(GS_FsePackedMLen + (s))
+    #elif kzstdgpu_DecompressSequences_SingleStream_FseArena
+    // Valid states are below the table size; masking keeps the reads of corrupt streams inside the stream's slot.
+    #   define ZSTDGPU_SS_FSE_LLEN(s) srt.inoutFseArena[startLLen + ((s) & (kzstdgpu_MaxCount_FseElems - 1u))]
+    #   define ZSTDGPU_SS_FSE_OFFS(s) srt.inoutFseArena[startOffs + ((s) & (kzstdgpu_MaxCount_FseElems - 1u))]
+    #   define ZSTDGPU_SS_FSE_MLEN(s) srt.inoutFseArena[startMLen + ((s) & (kzstdgpu_MaxCount_FseElems - 1u))]
+    #else
+    #   define ZSTDGPU_SS_FSE_LLEN(s) srt.inFseElems[startLLen + (s)]
+    #   define ZSTDGPU_SS_FSE_OFFS(s) srt.inFseElems[startOffs + (s)]
+    #   define ZSTDGPU_SS_FSE_MLEN(s) srt.inFseElems[startMLen + (s)]
+    #endif
+
+    uint32_t packedFseElemLLen = ZSTDGPU_SS_FSE_LLEN(stateLLen);
+    uint32_t packedFseElemOffs = ZSTDGPU_SS_FSE_OFFS(stateOffs);
+    uint32_t packedFseElemMLen = ZSTDGPU_SS_FSE_MLEN(stateMLen);
+
+    for (;;)
+    {
+        uint32_t llen = 0, offs = 0, mlen = 0;
+        zstdgpu_ReadSeqBitsAndDecompress(bitBuffer,
+            zstdgpu_FseElem_Symbol(packedFseElemLLen),
+            zstdgpu_FseElem_Symbol(packedFseElemOffs),
+            zstdgpu_FseElem_Symbol(packedFseElemMLen),
+            llen, offs, mlen, false);
+        offs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, offs, llen);
+
+        /*totalSize += llen + mlen;*/
+        totalMLen += mlen;
+
+        const bool isLastSeq = (i + 1u == outputEnd);
+
+        // Advance the states and prefetch the next symbol's FSE elements ahead of the stores below.
+        if (!isLastSeq)
+        {
+            zstdgpu_ReadExtraBitsAndUpdateState(bitBuffer, packedFseElemLLen, packedFseElemOffs, packedFseElemMLen, stateLLen, stateOffs, stateMLen);
+            packedFseElemLLen = ZSTDGPU_SS_FSE_LLEN(stateLLen);
+            packedFseElemOffs = ZSTDGPU_SS_FSE_OFFS(stateOffs);
+            packedFseElemMLen = ZSTDGPU_SS_FSE_MLEN(stateMLen);
+        }
+
+        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, i)] = zstdgpu_SeqPackDword0(llen, mlen);
+        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, i)] = zstdgpu_SeqPackDword1(mlen, offs);
+
+        if (isLastSeq)
+        {
+            break;
+        }
+        ++i;
+    }
+    #undef ZSTDGPU_SS_FSE_LLEN
+    #undef ZSTDGPU_SS_FSE_OFFS
+    #undef ZSTDGPU_SS_FSE_MLEN
+    ZSTDGPU_ASSERT(bitBuffer.hadlastrefill && bitBuffer.bitcnt == 0);
+    #undef ZSTDGPU_BACKWARD_BITBUF
+
+#if kzstdgpu_DecompressSequences_SingleStream_FseArena
+    // Release the slot: this thread was the tables' only reader, and every value it read has been consumed.
+    DeviceMemoryBarrier();
+    InterlockedAnd(srt.inoutFseArena[arenaSlot >> 5u], ~(1u << (arenaSlot & 31u)));
+#endif
+
+    // NOTE(pamartis): update block size adding `totalMLen` bytes on top
+    srt.inoutBlockSizePrefix[seqRef.blockId] = totalMLen + literalSize;
+    srt.inoutPerSeqStreamFinalOffset1[seqStreamIdx] = offset1;
+    srt.inoutPerSeqStreamFinalOffset2[seqStreamIdx] = offset2;
+    srt.inoutPerSeqStreamFinalOffset3[seqStreamIdx] = offset3;
+}
+
+#ifdef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF
+#undef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache_UNDEF
+#undef kzstdgpu_DecompressSequences_SingleStream_NoLdsFseCache
+#endif
+
+#ifdef kzstdgpu_DecompressSequences_SingleStream_FseArena_UNDEF
+#undef kzstdgpu_DecompressSequences_SingleStream_FseArena_UNDEF
+#undef kzstdgpu_DecompressSequences_SingleStream_FseArena
+#endif
+
+// LDS partitioning macro lists for sequence decompression with in-LDS output caching
+// Cache stores kzstdgpu_DecompressSequences_LdsStoreCache_DwCount triplets (llen, mlen, offs) per stream, laid out as 3 SoA regions.
+// Bank conflicts are avoided via index swizzling
+// With the FSE arena, the caches double as the FSE table build's LDS before decoding starts. The arena
+// adds no LDS of its own: at 12 KB per group, a single extra dword drops NVIDIA Ada from 7 to 6 resident groups.
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(base, size)      \
+    ZSTDGPU_LDS_SIZE(size)                                              \
+    ZSTDGPU_LDS_BASE(base)                                              \
+    ZSTDGPU_LDS_REGION(LLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
+    ZSTDGPU_LDS_REGION(MLenCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount) \
+    ZSTDGPU_LDS_REGION(OffsCache, kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount)
+
+#ifndef kzstdgpu_DecompressSequences_LdsStoreCache_DwCount
+#define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount 64
+#define kzstdgpu_DecompressSequences_LdsStoreCache_DwCount_UNDEF 1
+#endif
+
+#ifndef kzstdgpu_DecompressSequences_StreamsPerTG
+#define kzstdgpu_DecompressSequences_StreamsPerTG (kzstdgpu_TgSizeX_DecompressSequences / kzstdgpu_DecompressSequences_ThreadsPerStream)
+#define kzstdgpu_DecompressSequences_StreamsPerTG_UNDEF 1
+#endif
+
+#ifndef kzstdgpu_DecompressSequences_ThreadsPerStream
+#define kzstdgpu_DecompressSequences_ThreadsPerStream 4
+#define kzstdgpu_DecompressSequences_ThreadsPerStream_UNDEF 1
+#endif
+
+// Whether the kernel builds its LL/OF/ML decode tables in the FSE arena (1, the default) or reads the
+// tables [Init FSE Tables] persisted in FseElems (0).
+#ifndef kzstdgpu_DecompressSequences_FseArena
+#define kzstdgpu_DecompressSequences_FseArena 1
+#define kzstdgpu_DecompressSequences_FseArena_UNDEF 1
+#endif
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(0, DecompressSequences_MultiStream_LdsOutCache);
+#include "zstdgpu_lds_decl_undef.h"
+
+#if kzstdgpu_DecompressSequences_FseArena
+// Before decoding starts, the store caches hold the group's table build: the FSE index and owner of each
+// build item, the group's arena slot (padded to keep the scratch bank-aligned), then the LDS scratch of each
+// wave that builds tables.
+static const uint32_t kzstdgpu_FseArena_BuildLdsDwCount = 3u * kzstdgpu_DecompressSequences_StreamsPerTG * kzstdgpu_DecompressSequences_LdsStoreCache_DwCount;
+static const uint32_t kzstdgpu_FseArena_BuildSlotDwCount = 32u;
+
+static uint32_t zstdgpu_FseArena_LoadFseIdx(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt, uint32_t seqStreamIdx, uint32_t tableType)
+{
+    if (tableType == 0)
+        return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToLLenFseId[seqStreamIdx]);
+    else if (tableType == 1)
+        return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToOffsFseId[seqStreamIdx]);
+    return zstdgpu_ResolvedFseIdxOrRle(srt.inSeqStreamToMLenFseId[seqStreamIdx]);
+}
+
+static uint32_t zstdgpu_FseArena_TableOffset(uint32_t tableType)
+{
+    return tableType == 0 ? kzstdgpu_FseArena_StreamOffsetLLen
+                          : (tableType == 1 ? kzstdgpu_FseArena_StreamOffsetOffs : kzstdgpu_FseArena_StreamOffsetMLen);
 }
 #endif
 

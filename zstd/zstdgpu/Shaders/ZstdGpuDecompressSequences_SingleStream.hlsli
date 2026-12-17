@@ -36,6 +36,10 @@
 groupshared uint32_t Lds[kzstdgpu_DecompressSequences_SingleStream_LdsFseCache_LdsSize];
 #define ZSTDGPU_LDS Lds
 #include "../zstdgpu_lds_hlsl.h"
+#elif kzstdgpu_DecompressSequences_SingleStream_FseArena
+groupshared uint32_t Lds[kzstdgpu_DecompressSequences_SingleStream_FseArenaBuild_LdsSize];
+#define ZSTDGPU_LDS Lds
+#include "../zstdgpu_lds_hlsl.h"
 #endif
 
 #ifndef kzstdgpu_TgSizeX_DecompressSequences_SingleStream

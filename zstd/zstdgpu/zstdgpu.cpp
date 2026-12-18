@@ -72,11 +72,14 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_MultiStream_4.h"
 #include "ZstdGpuDecompressSequences_MultiStream_8.h"
 #include "ZstdGpuDecompressSequences_MultiStream_64_LdsOutCache_128.h"
+#include "ZstdGpuDecompressSequences_MultiStream_64_LdsOutCache_128_NoWarm.h"
 #include "ZstdGpuDecompressSequences_MultiStream_8_LdsOutCache_128.h"
 #include "ZstdGpuDecompressSequences_MultiStream_8_LdsOutCache_64.h"
 #include "ZstdGpuDecompressSequences_MultiStream_4_LdsOutCache_64.h"
 #include "ZstdGpuDecompressSequences_MultiStream_4_LdsOutCache_32.h"
+#include "ZstdGpuDecompressSequences_MultiStream_4_LdsOutCache_32_NoWarm.h"
 #include "ZstdGpuDecompressSequences_MultiStream_4_LdsOutCache_32_FseElems.h"
+#include "ZstdGpuDecompressSequences_MultiStream_4_LdsOutCache_32_FseElems_NoWarm.h"
 #include "ZstdGpuDecompressSequences_MultiStream_2_LdsOutCache_32.h"
 #include "ZstdGpuDecompressSequences_SingleStream_LdsFseCache128.h"
 #include "ZstdGpuDecompressSequences_SingleStream_LdsFseCache64.h"
@@ -86,8 +89,11 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad32.h"
 #include "ZstdGpuExecuteSequences128.h"
 #include "ZstdGpuExecuteSequences128_Pairs.h"
+#include "ZstdGpuExecuteSequences128_NoWarm.h"
 #include "ZstdGpuExecuteSequences64.h"
+#include "ZstdGpuExecuteSequences64_NoWarm.h"
 #include "ZstdGpuExecuteSequences32.h"
+#include "ZstdGpuExecuteSequences32_NoWarm.h"
 #include "ZstdGpuFinaliseSequenceOffsets.h"
 #include "ZstdGpuInitFseTable.h"
 #include "ZstdGpuInitHuffmanTableAndDecompressLiterals.h"
@@ -608,16 +614,22 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4                ,   L"Decompress Sequences (Multi-Stream, Streams= 4)")                     \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8                ,   L"Decompress Sequences (Multi-Stream, Streams= 8)")                     \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_64_LdsOutCache_128,  L"Decompress Sequences (Multi-Stream, Threads Per Stream=64, LDS Out Cache=128 Sequences)")   \
+    ZSTDGPU_KERNEL(DecompressSequences_MultiStream_64_LdsOutCache_128_NoWarm, L"Decompress Sequences (Multi-Stream, Threads Per Stream=64, LDS Out Cache=128 Sequences, No Source Warming)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8_LdsOutCache_128,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=8, LDS Out Cache=128 Sequences)")    \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_8_LdsOutCache_64 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=8, LDS Out Cache= 64 Sequences)")    \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_64 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 64 Sequences)")    \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences)")    \
+    ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_NoWarm, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, No Source Warming)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, Persisted FSE Tables)") \
+    ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems_NoWarm, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, Persisted FSE Tables, No Source Warming)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_2_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=2, LDS Out Cache= 32 Sequences)")    \
     ZSTDGPU_KERNEL(ExecuteSequences128                              ,   L"Execute Sequences 128")                                               \
     ZSTDGPU_KERNEL(ExecuteSequences128_Pairs                        ,   L"Execute Sequences 128 (Sequence Pairs)")                              \
+    ZSTDGPU_KERNEL(ExecuteSequences128_NoWarm                       ,   L"Execute Sequences 128 (No Source Warming)")                           \
     ZSTDGPU_KERNEL(ExecuteSequences64                               ,   L"Execute Sequences 64")                                                \
+    ZSTDGPU_KERNEL(ExecuteSequences64_NoWarm                        ,   L"Execute Sequences 64 (No Source Warming)")                            \
     ZSTDGPU_KERNEL(ExecuteSequences32                               ,   L"Execute Sequences 32")                                                \
+    ZSTDGPU_KERNEL(ExecuteSequences32_NoWarm                        ,   L"Execute Sequences 32 (No Source Warming)")                            \
     ZSTDGPU_KERNEL(FinaliseSequenceOffsets                          ,   L"Finalise Sequence Offsets")                                           \
     ZSTDGPU_KERNEL(InitFseTable                                     ,   L"Init Fse Table")                                                      \
     ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals            ,   L"Init Huffman Table and Decompress Literals")                          \
@@ -702,6 +714,64 @@ static const zstdgpu_CompiledShader kzstdgpu_CompiledShaders [] =
 #define ZSTDGPU_RUNTIME_KERNEL_LIST()           \
     ZSTDGPU_RUNTIME_KERNEL_LIST_SHARED()        \
     ZSTDGPU_RUNTIME_KERNEL_LIST_SPECIALISED()
+
+// Runtime kernels that may warm the compressed source (see `ZSTDGPU_WARM_SOURCE`); `DecompressSequencesFseArena`
+// is one too, kept outside the list because it may be absent.
+#define ZSTDGPU_WARM_KERNEL_LIST()                  \
+    ZSTDGPU_KERNEL(ParseCompressedBlocks)           \
+    ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals) \
+    ZSTDGPU_KERNEL(DecompressSequences)             \
+    ZSTDGPU_KERNEL(ExecuteSequences)
+
+// One variant (warming or not) of each kernel of `ZSTDGPU_WARM_KERNEL_LIST`, plus the FSE arena kernel.
+typedef struct zstdgpu_WarmKernels
+{
+    #define ZSTDGPU_KERNEL(name) d3d12aid_ComputeRsPs name;
+        ZSTDGPU_WARM_KERNEL_LIST()
+    #undef ZSTDGPU_KERNEL
+    d3d12aid_ComputeRsPs    DecompressSequencesFseArena;
+} zstdgpu_WarmKernels;
+
+// Returns the `_NoWarm` variant of a compiled kernel, or the kernel itself if it never warms the source.
+static const zstdgpu_CompiledShader *zstdgpu_GetNoWarmShader(const zstdgpu_CompiledShader *shader)
+{
+    static const zstdgpu_CompiledShaderId kPairs[][2] =
+    {
+        { kzstdgpu_CompiledShaderId_ParseCompressedBlocks,                  kzstdgpu_CompiledShaderId_ParseCompressedBlocks_NoWarm },
+        { kzstdgpu_CompiledShaderId_InitHuffmanTableAndDecompressLiterals,  kzstdgpu_CompiledShaderId_InitHuffmanTableAndDecompressLiterals_NoWarm },
+        { kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_64_LdsOutCache_128,         kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_64_LdsOutCache_128_NoWarm },
+        { kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_4_LdsOutCache_32,           kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_4_LdsOutCache_32_NoWarm },
+        { kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems,  kzstdgpu_CompiledShaderId_DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems_NoWarm },
+        { kzstdgpu_CompiledShaderId_ExecuteSequences128,                    kzstdgpu_CompiledShaderId_ExecuteSequences128_NoWarm },
+        { kzstdgpu_CompiledShaderId_ExecuteSequences64,                     kzstdgpu_CompiledShaderId_ExecuteSequences64_NoWarm },
+        { kzstdgpu_CompiledShaderId_ExecuteSequences32,                     kzstdgpu_CompiledShaderId_ExecuteSequences32_NoWarm },
+    };
+    for (uint32_t i = 0; i < _countof(kPairs); ++i)
+    {
+        if (shader == &kzstdgpu_CompiledShaders[kPairs[i][0]])
+            return &kzstdgpu_CompiledShaders[kPairs[i][1]];
+    }
+    return shader;
+}
+
+// Creates the pipeline state of `noWarmShader` with the root signature of `kernel`, the warming variant it stands in
+// for (both bind the same SRT), so the command signatures created from that root signature serve both. Shares
+// `kernel` if the shader is the same.
+static void zstdgpu_CreateNoWarmKernel(d3d12aid_ComputeRsPs *outKernel, ID3D12Device *device, const d3d12aid_ComputeRsPs &kernel, const zstdgpu_CompiledShader *shader, const zstdgpu_CompiledShader *noWarmShader)
+{
+    outKernel->rs = kernel.rs;
+    outKernel->rs->AddRef();
+    if (noWarmShader == shader)
+    {
+        outKernel->ps = kernel.ps;
+        outKernel->ps->AddRef();
+    }
+    else
+    {
+        outKernel->ps = d3d12aid_PipelineState_CreateCompute(device, kernel.rs, noWarmShader->code, noWarmShader->size);
+        outKernel->ps->SetName(noWarmShader->desc);
+    }
+}
 
 #define ZSTDGPU_KERNEL_SCOPE_LIST_STAGE_0() \
     ZSTDGPU_KERNEL_SCOPE_X(InitResources_CountBlocks            , L"Init Resources"             )   \
@@ -802,7 +872,11 @@ struct zstdgpu_PersistentContextImpl
     d3d12aid_ComputeRsPs    ParseFramesPlanLastFrame;
     d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
+    // Whether requests warm the compressed source by default (see `zstdgpu_SetupSourceWarming`); false on GPUs on which
+    // warming costs more than it saves, whose runtime kernels are then the `_NoWarm` variants.
     bool                    warmSource;
+    // The `_NoWarm` variants of the warming kernels (the runtime kernels themselves where those never warm).
+    zstdgpu_WarmKernels     noWarm;
 };
 
 static const uint32_t kzstdgpu_SetupFlags_InputsCpuMemory       = (1u << 0);
@@ -859,8 +933,13 @@ struct zstdgpu_PerRequestContextImpl
     d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
     // Whether the GPU warms the compressed source ahead of its serial readers (see `ZSTDGPU_WARM_SOURCE`); without it,
-    // stage 0 skips [Parse Frames :: Warm Frame Starts].
+    // `srts` holds the `_NoWarm` kernel variants and stage 0 skips [Parse Frames :: Warm Frame Starts].
     bool                    warmSource;
+    // Whether the GPU supports warming (`zstdgpu_PersistentContextImpl::warmSource`); `warmSource` is never set otherwise.
+    bool                    warmSourceAvailable;
+    // The variants of the warming kernels not in `srts` (and `DecompressSequencesFseArena`), swapped in and out of them
+    // when `warmSource` changes.
+    zstdgpu_WarmKernels     swapKernels;
 
     zstdgpu_Srts            srts;
     zstdgpu_ResourceDataGpu resData;
@@ -1132,14 +1211,18 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
 
         // Qualcomm (Adreno): warming the compressed source ahead of its serial readers costs more than it saves, so the
         // kernels that warm it are replaced with their `_NoWarm` variants and stage 0 skips [Parse Frames :: Warm Frame
-        // Starts]. Fusing a batch's matches into wave-wide groups costs more than it saves there too, so Execute Sequences
-        // uses the `_Pairs` variant, which runs a batch's sequences two at a time without warming. It has 128-lane groups,
-        // which cover any wave width up to 128 lanes.
+        // Starts], whatever the caller asks for (see `zstdgpu_SetupSourceWarming`). Fusing a batch's matches into
+        // wave-wide groups costs more than it saves there too, so Execute Sequences uses the `_Pairs` variant, which runs
+        // a batch's sequences two at a time without warming. It has 128-lane groups, which cover any wave width up to
+        // 128 lanes.
         if (desc.VendorId == 0x4D4F4351 /* "QCOM" */ || desc.VendorId == 0x5143)
         {
             context->warmSource = false;
-            ZSTDGPU_KERNEL_MAP(ParseCompressedBlocks, ParseCompressedBlocks_NoWarm);
-            ZSTDGPU_KERNEL_MAP(InitHuffmanTableAndDecompressLiterals, InitHuffmanTableAndDecompressLiterals_NoWarm);
+            shaderParseCompressedBlocks = zstdgpu_GetNoWarmShader(shaderParseCompressedBlocks);
+            shaderInitHuffmanTableAndDecompressLiterals = zstdgpu_GetNoWarmShader(shaderInitHuffmanTableAndDecompressLiterals);
+            shaderDecompressSequences = zstdgpu_GetNoWarmShader(shaderDecompressSequences);
+            if (NULL != shaderDecompressSequencesFseArena)
+                shaderDecompressSequencesFseArena = zstdgpu_GetNoWarmShader(shaderDecompressSequencesFseArena);
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences128_Pairs);
         }
 #endif
@@ -1175,6 +1258,18 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             D3D12AID_CHECK(device->CreateCommandSignature(&cmdSigDesc, context->DecompressSequencesFseArena.rs, D3D12AID_IID_PPV_ARGS(&context->DecompressSequencesFseArena_CmdSig)));
         }
 
+        #define ZSTDGPU_KERNEL(name) \
+            zstdgpu_CreateNoWarmKernel(&context->noWarm.name, device, context->name, shader##name, zstdgpu_GetNoWarmShader(shader##name));
+            ZSTDGPU_WARM_KERNEL_LIST()
+        #undef ZSTDGPU_KERNEL
+        context->noWarm.DecompressSequencesFseArena.rs = NULL;
+        context->noWarm.DecompressSequencesFseArena.ps = NULL;
+        if (NULL != shaderDecompressSequencesFseArena)
+        {
+            zstdgpu_CreateNoWarmKernel(&context->noWarm.DecompressSequencesFseArena, device, context->DecompressSequencesFseArena,
+                                       shaderDecompressSequencesFseArena, zstdgpu_GetNoWarmShader(shaderDecompressSequencesFseArena));
+        }
+
         d3d12aid_ComputeRsPs_Create(&context->PrefixSumInclusive, device, shaderPrefixSumInclusive->code, shaderPrefixSumInclusive->size);
         context->PrefixSumInclusive.rs->SetName(shaderPrefixSumInclusive->desc);
         context->PrefixSumInclusive.ps->SetName(shaderPrefixSumInclusive->desc);
@@ -1208,6 +1303,10 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPersistentContext(void **outMemoryBlock, uin
             ZSTDGPU_RUNTIME_KERNEL_LIST()
         #undef ZSTDGPU_KERNEL
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->DecompressSequencesFseArena);
+        #define ZSTDGPU_KERNEL(name) d3d12aid_ComputeRsPs_Release(&inPersistentContext->noWarm.name);
+            ZSTDGPU_WARM_KERNEL_LIST()
+        #undef ZSTDGPU_KERNEL
+        d3d12aid_ComputeRsPs_Release(&inPersistentContext->noWarm.DecompressSequencesFseArena);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->PrefixSumInclusive);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->ParseFramesPlanLastFrame);
         d3d12aid_ComputeRsPs_Release(&inPersistentContext->ParseFramesWarmFrameStarts);
@@ -1294,6 +1393,19 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
         context->ParseFramesWarmFrameStarts.ps->AddRef();
         context->executeIndirectWorkaround = persistentContext->executeIndirectWorkaround;
         context->warmSource = persistentContext->warmSource;
+        context->warmSourceAvailable = persistentContext->warmSource;
+        #define ZSTDGPU_KERNEL(name)                                    \
+            context->swapKernels.name = persistentContext->noWarm.name; \
+            context->swapKernels.name.rs->AddRef();                     \
+            context->swapKernels.name.ps->AddRef();
+            ZSTDGPU_WARM_KERNEL_LIST()
+        #undef ZSTDGPU_KERNEL
+        context->swapKernels.DecompressSequencesFseArena = persistentContext->noWarm.DecompressSequencesFseArena;
+        if (NULL != context->swapKernels.DecompressSequencesFseArena.ps)
+        {
+            context->swapKernels.DecompressSequencesFseArena.rs->AddRef();
+            context->swapKernels.DecompressSequencesFseArena.ps->AddRef();
+        }
 
         context->srts.heap = NULL;
         context->srts.heapOffset = 0;
@@ -1371,6 +1483,10 @@ ZSTDGPU_ENUM(Status) zstdgpu_DestroyPerRequestContext(void **outMemoryBlock, uin
             ZSTDGPU_RUNTIME_KERNEL_LIST()
         #undef ZSTDGPU_KERNEL
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->DecompressSequencesFseArena);
+        #define ZSTDGPU_KERNEL(name) d3d12aid_ComputeRsPs_Release(&inPerRequestContext->swapKernels.name);
+            ZSTDGPU_WARM_KERNEL_LIST()
+        #undef ZSTDGPU_KERNEL
+        d3d12aid_ComputeRsPs_Release(&inPerRequestContext->swapKernels.DecompressSequencesFseArena);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->PrefixSumInclusive);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->ParseFramesPlanLastFrame);
         d3d12aid_ComputeRsPs_Release(&inPerRequestContext->ParseFramesWarmFrameStarts);
@@ -1530,6 +1646,42 @@ ZSTDGPU_ENUM(Status) zstdgpu_SetupAllowEstimatedBlockCounts(zstdgpu_PerRequestCo
     if (proceed)
     {
         req->setupFlags |= kzstdgpu_SetupFlags_AllowEstimatedBlocks;
+        return ZSTDGPU_ENUM_CONST(StatusSuccess);
+    }
+    return ZSTDGPU_ENUM_CONST(StatusInvalidArgument);
+}
+
+// Swaps the warming kernels of `srts` with their other variants if the warming the request asks for changes.
+static void zstdgpu_SetSourceWarming(zstdgpu_PerRequestContextImpl *req, bool enable)
+{
+    const bool warm = enable && req->warmSourceAvailable;
+    if (warm == req->warmSource)
+        return;
+
+    #define ZSTDGPU_KERNEL(name)                                \
+    {                                                           \
+        const d3d12aid_ComputeRsPs kernel = req->srts.name;     \
+        req->srts.name = req->swapKernels.name;                 \
+        req->swapKernels.name = kernel;                         \
+    }
+        ZSTDGPU_WARM_KERNEL_LIST()
+    #undef ZSTDGPU_KERNEL
+    const d3d12aid_ComputeRsPs fseArenaKernel = req->DecompressSequencesFseArena;
+    req->DecompressSequencesFseArena = req->swapKernels.DecompressSequencesFseArena;
+    req->swapKernels.DecompressSequencesFseArena = fseArenaKernel;
+    req->warmSource = warm;
+}
+
+ZSTDGPU_ENUM(Status) zstdgpu_SetupSourceWarming(zstdgpu_PerRequestContext req, uint32_t enable)
+{
+    uint32_t proceed = 1;
+    proceed = proceed && (NULL != req);
+    proceed = proceed && (req->thisMemoryBlock == (void *)req);
+    ZSTDGPU_ASSERT(proceed > 0);
+
+    if (proceed)
+    {
+        zstdgpu_SetSourceWarming(req, 0 != enable);
         return ZSTDGPU_ENUM_CONST(StatusSuccess);
     }
     return ZSTDGPU_ENUM_CONST(StatusInvalidArgument);
@@ -2593,6 +2745,21 @@ ZSTDGPU_ENUM(Status) zstdgpu_RetireSessionBatches(zstdgpu_SessionContext inSessi
         {
             inSession->retiredBatchId = completedBatchId;
         }
+        return ZSTDGPU_ENUM_CONST(StatusSuccess);
+    }
+    return ZSTDGPU_ENUM_CONST(StatusInvalidArgument);
+}
+
+ZSTDGPU_ENUM(Status) zstdgpu_SetupSessionSourceWarming(zstdgpu_SessionContext inSession, uint32_t enable)
+{
+    uint32_t proceed = 1;
+    proceed = proceed && (NULL != inSession);
+    proceed = proceed && (inSession->thisMemoryBlock == (void *)inSession);
+    ZSTDGPU_ASSERT(proceed > 0);
+
+    if (proceed)
+    {
+        zstdgpu_SetSourceWarming(&inSession->req, 0 != enable);
         return ZSTDGPU_ENUM_CONST(StatusSuccess);
     }
     return ZSTDGPU_ENUM_CONST(StatusInvalidArgument);

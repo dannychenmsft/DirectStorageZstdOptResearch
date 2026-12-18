@@ -27,8 +27,9 @@
 #include "zstdgpu_lds.h"
 
 // 1 (default) builds the shader paths that load compressed source lines ahead of their serial readers ([Parse Compressed
-// Blocks], [Decompress Literals] and [Execute Sequences]). The `_NoWarm` kernel variants build with 0 for GPUs on which
-// those loads cost more than they save. The CPU reference never warms.
+// Blocks], [Decompress Literals], the multi-stream [Decompress Sequences] kernels and [Execute Sequences]). The `_NoWarm`
+// kernel variants build with 0; a request uses them when source warming is off (see `zstdgpu_SetupSourceWarming`), as
+// on GPUs on which those loads cost more than they save. The CPU reference never warms.
 #ifndef ZSTDGPU_WARM_SOURCE
 #define ZSTDGPU_WARM_SOURCE 1
 #endif
@@ -5136,7 +5137,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_SingleStream(ZSTDGPU_PARAM_I
 #define kzstdgpu_DecompressSequences_ThreadsPerStream_UNDEF 1
 #endif
 
-#ifdef __hlsl_dx_compiler
+#if ZSTDGPU_SHADER_WARM_SOURCE
 // A stream has `kzstdgpu_DecompressSequences_ThreadsPerStream` lanes at any wave size, and a refill warm round
 // touches 8 lines per lane, up to 64 lines (8 KB) per stream.
 static const uint32_t kzstdgpu_SeqRefillWarmLinesPerLane = kzstdgpu_DecompressSequences_ThreadsPerStream > 8 ? 64u / kzstdgpu_DecompressSequences_ThreadsPerStream : 8u;
@@ -5363,7 +5364,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_OUT_CACHE_LDS(0, DecompressSequences_MultiStream_LdsOutCache);
     #include "zstdgpu_lds_decl_undef.h"
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // The warm before decoding touches only the last `refillWarmSpan` bytes of the stream's segment, the first
     // a backward reader consumes; the decode loop's refill warm rounds (see below) warm the rest just ahead of
     // use, as lines fetched here long before a stream reaches them are mostly evicted by then.
@@ -5410,7 +5411,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         zstdgpu_LdsStoreU32(buildSlot, slot);
     }
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // The wave touches the lines of its streams one burst per FSE table it builds, issued ahead of the table's
     // loads so that their wait also covers the burst, and the bursts left over after its last table. The source
     // latency then overlaps the table build instead of preceding it.
@@ -5471,7 +5472,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                     const uint32_t ownerStream = ownerId - ownerType * streamsPerGroup;
                     const uint32_t ownerFseIdx = zstdgpu_LdsLoadU32(buildFseIdx + ownerId);
                     const uint32_t ownerDst = arenaSlotBase + ownerStream * kzstdgpu_FseArena_StreamDwCount + zstdgpu_FseArena_TableOffset(ownerType);
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
                     // Ahead of a table that loads (any but RLE), the wave issues its next burst while any is left:
                     // the table's first load wait also covers the burst. The build is in both branches so that no
                     // merge of the in-flight lines precedes it.
@@ -5503,7 +5504,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             }
         }
     }
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     ZSTDGPU_LOOP
     for (; warmChunkBase < warmMap.chunkTotal; warmChunkBase += laneCnt)
     {
@@ -5551,7 +5552,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
     const uint32_t startMLen = decodeTableBase + kzstdgpu_FseArena_StreamOffsetMLen
                              + zstdgpu_LdsLoadU32(buildOwner + streamsPerGroup * 2u + seqStreamIdxInGroup) * kzstdgpu_FseArena_StreamDwCount;
     GroupMemoryBarrierWithGroupSync();
-#elif defined(__hlsl_dx_compiler)
+#elif ZSTDGPU_SHADER_WARM_SOURCE
     const uint32_t warmAcc = zstdgpu_WarmSegmentLines(srt.inCompressedData, warmSrc, seqStreamActive, streamsPerWave, laneIdx, laneCnt);
 #endif
 
@@ -5577,7 +5578,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
 
     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
     const uint32_t literalSize = srt.inoutBlockSizePrefix[seqRef.blockId];
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // Keeps the warm loads alive: a stream never holds 2^30 sequences, so this always starts from 0.
     uint32_t totalMLen = (seqRefDst.size >> 30u) != 0u ? warmAcc : 0u;
 #else
@@ -5663,7 +5664,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         // threads that get replicated data
         const uint32_t seqIdxEnd = seqRefDst.offs + (seqStreamActive ? seqRefDst.size : 0);
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
         // The warm before decoding covers only the first `refillWarmSpan` bytes each stream reads, so the wave warms
         // the rest of its streams just ahead of their refills, in rounds (see below). `refillWarmLow` is the lowest
         // byte the last round warmed for the lane's stream, which is read backwards down to `refillFloor`. A round
@@ -5775,7 +5776,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
                 ZSTDGPU_SEQ_STAGE_ISSUE();
             }
 #endif
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
             // Refill warm round: once a stream still decoding is within one decode phase's lead (`cacheDwordsPerStream`
             // times `kzstdgpu_SeqRefillWarmMarginBytesPerSeq` bytes) of the end of its warmed lines, the whole wave
             // touches the next `lanesPerStream * kzstdgpu_SeqRefillWarmLinesPerLane` lines below every stream's refill
@@ -5846,7 +5847,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
             ZSTDGPU_BRANCH if (stageRound)
                 ZSTDGPU_SEQ_STAGE_COMMIT();
 #endif
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
             // The round's loads are consumed only now, so their round trip overlaps the flush.
             [unroll] for (uint32_t k = 0; k < kzstdgpu_SeqRefillWarmLinesPerLane; ++k)
                 refillWarmAcc |= refillWarmLines[k];
@@ -5857,7 +5858,7 @@ static void zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(ZSTD
         // The wave's lanes flushed its only stream's sequences, each lane summing the match lengths it flushed.
         totalMLen = WaveActiveSum(totalMLen);
 #endif
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
         // Keeps the refill warm loads alive: a stream never holds 2^30 sequences, so this never adds anything.
         totalMLen += (seqRefDst.size >> 30u) != 0u ? refillWarmAcc : 0u;
 #endif

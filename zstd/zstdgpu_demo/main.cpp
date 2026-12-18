@@ -1461,6 +1461,7 @@ static int demoRun(void *demoCtx)
     FILE                      *&csvFile                      = ctx->csvFile;
 
     bool extMem = false;
+    bool noWarm = false;
     bool blkCnt = false;
     bool forceEstBlk = false;
     bool seqCnt = false;
@@ -1631,6 +1632,10 @@ static int demoRun(void *demoCtx)
                 {
                     extMem = true;
                 }
+                else if (0 == wcscmp(argv[argi], L"--no-warm"))
+                {
+                    noWarm = true;
+                }
                 else if (0 == wcscmp(argv[argi], L"--blk-cnt"))
                 {
                     blkCnt = true;
@@ -1760,6 +1765,7 @@ static int demoRun(void *demoCtx)
                 debugPrint(L"\t--run-cnt <count>         [Optional] The number of times to repeat the experiment.\n");
                 debugPrint(L"\t--ext-mem                 [Optional] Enables external heaps so the library doesn't create them. With --ssm, --seq-cnt or --out-kb, decodes through a session (zstdgpu_CreateSessionContext): one zstdgpu_SubmitAllStagesWithExternalMemory call per batch, which plans and records the batch's dispatches itself.\n");
                 debugPrint(L"\t--blk-cnt                 [Optional] Uses SetupFrameInfoConstants path (user-specified block counts from CPU pre-scan).\n");
+                debugPrint(L"\t--no-warm                 [Optional] Disables source warming (zstdgpu_SetupSourceWarming / zstdgpu_SetupSessionSourceWarming).\n");
     debugPrint(L"\t--force-est-blk           [Optional, diagnostic] Forces '--ssm' to use ESTIMATED block counts instead of the exact\n");
     debugPrint(L"\t                                     pre-scan. The estimate is unsound, so the decode is expected to be WRONG; the\n");
     debugPrint(L"\t                                     point is that the frame status buffer must report it. Never use for real work.\n");
@@ -2067,6 +2073,11 @@ static int demoRun(void *demoCtx)
         const uint32_t perRequestMemorySize = zstdgpu_GetPerRequestContextRequiredMemorySizeInBytes();
         ZSTDGPU_ENUM(Status) status = zstdgpu_CreatePerRequestContext(&perRequestContext, persistentContext, malloc(perRequestMemorySize), perRequestMemorySize);
         ZSTDGPU_ASSERT(ZSTDGPU_ENUM_CONST(StatusSuccess) == status);
+        if (noWarm)
+        {
+            status = zstdgpu_SetupSourceWarming(perRequestContext, 0);
+            ZSTDGPU_ASSERT(ZSTDGPU_ENUM_CONST(StatusSuccess) == status);
+        }
     }
 
     uint32_t stageCount = 0;
@@ -2207,6 +2218,11 @@ static int demoRun(void *demoCtx)
         }
         debugPrint(L"[INFO] Session: %u-byte output budget per dispatch, %u block slots per MiB, %llu bytes of scratch.\n",
                    sessionBudget, slotsPerMiB, sessionDefaultBytes);
+        if (noWarm)
+        {
+            const ZSTDGPU_ENUM(Status) warmStatus = zstdgpu_SetupSessionSourceWarming(ctx->session, 0);
+            ZSTDGPU_ASSERT(ZSTDGPU_ENUM_CONST(StatusSuccess) == warmStatus);
+        }
 
         // One spare dword so a batch that fills the buffer exactly keeps the append cursor resettable (see maxRefsSizeInBytes).
         d3d12aid_MappedBuffer_Create(&ctx->sessionInput, device, 1u, maxBatchSpanAligned + 4u, D3D12_HEAP_TYPE_UPLOAD);
@@ -2259,6 +2275,11 @@ static int demoRun(void *demoCtx)
                 zstdgpu_DestroyPerRequestContext(&ctxMem, NULL, perRequestContext);
                 ZSTDGPU_ENUM(Status) reinit = zstdgpu_CreatePerRequestContext(&perRequestContext, persistentContext, ctxMem, zstdgpu_GetPerRequestContextRequiredMemorySizeInBytes());
                 ZSTDGPU_ASSERT(ZSTDGPU_ENUM_CONST(StatusSuccess) == reinit);
+                if (noWarm)
+                {
+                    reinit = zstdgpu_SetupSourceWarming(perRequestContext, 0);
+                    ZSTDGPU_ASSERT(ZSTDGPU_ENUM_CONST(StatusSuccess) == reinit);
+                }
             }
 
             /*

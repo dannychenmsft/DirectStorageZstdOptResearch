@@ -311,6 +311,23 @@ ZSTDGPU_API zstdgpu_Status zstdgpu_SetupFrameInfoConstants(zstdgpu_PerRequestCon
 ZSTDGPU_API zstdgpu_Status zstdgpu_SetupAllowEstimatedBlockCounts(zstdgpu_PerRequestContext inPerRequestContext);
 
 /**
+ *  @brief      Enables (default) or disables source warming for the request's subsequently recorded work.
+ *
+ *  Source warming has extra waves load the compressed source ahead of the serial decoders that read it, so those
+ *  decoders don't each pay the source latency. It helps when the compressed source is in system memory (an UPLOAD
+ *  or other CPU-readable heap) and the GPU reads it over the bus; it doesn't help a source in video memory (a DEFAULT
+ *  heap). Its waves occupy GPU resources while they wait for the decoders, which a caller that runs rendering or
+ *  other GPU work concurrently may prefer to leave to that work; disabling warming then costs only the source
+ *  latency it would have hidden.
+ *
+ *  The setting stays in effect until changed; the `zstdgpu_Setup*` calls of later requests don't reset it. On GPUs on
+ *  which the library never warms (warming costs more than it saves), enabling has no effect.
+ *
+ *  @param[in]  enable      Nonzero enables source warming, 0 disables it.
+ */
+ZSTDGPU_API zstdgpu_Status zstdgpu_SetupSourceWarming(zstdgpu_PerRequestContext inPerRequestContext, uint32_t enable);
+
+/**
  *  @brief      Specifies the total decoded literal byte count and sequence count.
  *              When set, `zstdgpu_GetGpuMemoryRequirement` for stage 2 uses these counts instead of
  *              reading from GPU counter readback, enabling stages 1 and 2 to be recorded into
@@ -474,6 +491,14 @@ ZSTDGPU_API zstdgpu_Status zstdgpu_DestroySessionContext(void **outMemoryBlock, 
  *              Typically called with the batch id the caller associated with its last completed fence value.
  */
 ZSTDGPU_API zstdgpu_Status zstdgpu_RetireSessionBatches(zstdgpu_SessionContext inSession, uint64_t completedBatchId);
+
+/**
+ *  @brief      Enables (default) or disables source warming (see `zstdgpu_SetupSourceWarming`) for the batches recorded
+ *              on the session after the call.
+ *
+ *  @param[in]  enable      Nonzero enables source warming, 0 disables it.
+ */
+ZSTDGPU_API zstdgpu_Status zstdgpu_SetupSessionSourceWarming(zstdgpu_SessionContext inSession, uint32_t enable);
 
 /**
  *  @brief      Records the decompression of one batch of frames into the session's command list.

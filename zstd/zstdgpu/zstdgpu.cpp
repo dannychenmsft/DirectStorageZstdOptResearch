@@ -85,15 +85,18 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad64.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad32.h"
 #include "ZstdGpuExecuteSequences128.h"
+#include "ZstdGpuExecuteSequences128_NoWarm.h"
 #include "ZstdGpuExecuteSequences64.h"
 #include "ZstdGpuExecuteSequences32.h"
 #include "ZstdGpuFinaliseSequenceOffsets.h"
 #include "ZstdGpuInitFseTable.h"
 #include "ZstdGpuInitHuffmanTableAndDecompressLiterals.h"
+#include "ZstdGpuInitHuffmanTableAndDecompressLiterals_NoWarm.h"
 #include "ZstdGpuInitResources.h"
 #include "ZstdGpuMemset.h"
 #include "ZstdGpuMemsetMemcpy.h"
 #include "ZstdGpuParseCompressedBlocks.h"
+#include "ZstdGpuParseCompressedBlocks_NoWarm.h"
 #include "ZstdGpuParseFrames.h"
 #include "ZstdGpuParseFramesPlanLastFrame.h"
 #include "ZstdGpuParseFramesWarmFrameStarts.h"
@@ -612,15 +615,18 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, Persisted FSE Tables)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_2_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=2, LDS Out Cache= 32 Sequences)")    \
     ZSTDGPU_KERNEL(ExecuteSequences128                              ,   L"Execute Sequences 128")                                               \
+    ZSTDGPU_KERNEL(ExecuteSequences128_NoWarm                       ,   L"Execute Sequences 128 (No Source Warming)")                           \
     ZSTDGPU_KERNEL(ExecuteSequences64                               ,   L"Execute Sequences 64")                                                \
     ZSTDGPU_KERNEL(ExecuteSequences32                               ,   L"Execute Sequences 32")                                                \
     ZSTDGPU_KERNEL(FinaliseSequenceOffsets                          ,   L"Finalise Sequence Offsets")                                           \
     ZSTDGPU_KERNEL(InitFseTable                                     ,   L"Init Fse Table")                                                      \
     ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals            ,   L"Init Huffman Table and Decompress Literals")                          \
+    ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals_NoWarm     ,   L"Init Huffman Table and Decompress Literals (No Source Warming)")      \
     ZSTDGPU_KERNEL(InitResources                                    ,   L"Init Resources")                                                      \
     ZSTDGPU_KERNEL(Memset                                           ,   L"Memset")                                                              \
     ZSTDGPU_KERNEL(MemsetMemcpy                                     ,   L"Memset-Memcpy")                                                       \
     ZSTDGPU_KERNEL(ParseCompressedBlocks                            ,   L"Parse Compressed Blocks")                                             \
+    ZSTDGPU_KERNEL(ParseCompressedBlocks_NoWarm                     ,   L"Parse Compressed Blocks (No Source Warming)")                         \
     ZSTDGPU_KERNEL(ParseFrames                                      ,   L"Parse Frames")                                                        \
     ZSTDGPU_KERNEL(ParseFramesPlanLastFrame                         ,   L"Parse Frames (Plans Last Frame)")                                     \
     ZSTDGPU_KERNEL(ParseFramesWarmFrameStarts                       ,   L"Parse Frames (Warm Frame Starts)")                                    \
@@ -796,6 +802,7 @@ struct zstdgpu_PersistentContextImpl
     d3d12aid_ComputeRsPs    ParseFramesPlanLastFrame;
     d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
+    bool                    warmSource;
 };
 
 static const uint32_t kzstdgpu_SetupFlags_InputsCpuMemory       = (1u << 0);
@@ -851,6 +858,9 @@ struct zstdgpu_PerRequestContextImpl
     // [Parse Frames :: Warm Frame Starts] (see `ZstdGpuParseFramesWarmFrameStarts.hlsl`), binds with the ParseFrames SRT.
     d3d12aid_ComputeRsPs    ParseFramesWarmFrameStarts;
     bool                    executeIndirectWorkaround;
+    // Whether the GPU warms the compressed source ahead of its serial readers (see `ZSTDGPU_WARM_SOURCE`); without it,
+    // stage 0 skips [Parse Frames :: Warm Frame Starts].
+    bool                    warmSource;
 
     zstdgpu_Srts            srts;
     zstdgpu_ResourceDataGpu resData;
@@ -1026,6 +1036,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
         context->DecompressSequencesFseArena_StreamsPerGroup = 0;
+        context->warmSource = true;
 #if defined(_GAMING_XBOX)
         context->executeIndirectWorkaround = false;
 #else
@@ -1117,6 +1128,17 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             {
                 ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences32);
             }
+        }
+
+        // Qualcomm (Adreno): warming the compressed source ahead of its serial readers costs more than it saves, so the
+        // kernels that warm it are replaced with their `_NoWarm` variants and stage 0 skips [Parse Frames :: Warm Frame
+        // Starts]. The Execute Sequences variant has 128-lane groups, which cover any wave width up to 128 lanes.
+        if (desc.VendorId == 0x4D4F4351 /* "QCOM" */ || desc.VendorId == 0x5143)
+        {
+            context->warmSource = false;
+            ZSTDGPU_KERNEL_MAP(ParseCompressedBlocks, ParseCompressedBlocks_NoWarm);
+            ZSTDGPU_KERNEL_MAP(InitHuffmanTableAndDecompressLiterals, InitHuffmanTableAndDecompressLiterals_NoWarm);
+            ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences128_NoWarm);
         }
 #endif
         #undef ZSTDGPU_KERNEL_GET
@@ -1269,6 +1291,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
         context->ParseFramesWarmFrameStarts.rs->AddRef();
         context->ParseFramesWarmFrameStarts.ps->AddRef();
         context->executeIndirectWorkaround = persistentContext->executeIndirectWorkaround;
+        context->warmSource = persistentContext->warmSource;
 
         context->srts.heap = NULL;
         context->srts.heapOffset = 0;
@@ -3390,7 +3413,7 @@ void zstdgpu_SubmitStage0(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
     // NOTE(pamartis): So far we don't include upload into measurement intentionally
     req->timestampSlot[kzstdgpu_KernelScope_Stage0_Start] = d3d12aid_Timestamps_Push(&req->timestamps, cmdList);
 #endif
-    if (0 != req->zstdFrameCount)
+    if (req->warmSource && 0 != req->zstdFrameCount)
     {
         /*
          *  [Parse Frames :: Count Blocks] starts every frame with dependent reads of its reference and of its first

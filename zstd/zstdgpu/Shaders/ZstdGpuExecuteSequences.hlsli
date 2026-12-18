@@ -23,9 +23,9 @@ groupshared uint32_t Lds[kzstdgpu_ExecuteSequences_LdsSize];
 #include "../zstdgpu_lds_hlsl.h"
 
 [RootSignature(ZSTDGPU_SRT_RS_ExecuteSequences)]
-// Two waves per group: the first executes the frame's sequences, the second warms the lines they read.
-// Waves past them (when the GPU wave is narrower than 'MAX_COPY_SIZE') retire in zstdgpu_ShaderEntry_ExecuteSequences.
-[numthreads(MAX_COPY_SIZE * 2, 1, 1)]
+// Two waves per group (one without source warming): the first executes the frame's sequences, the second warms the lines
+// they read. Waves past them (when the GPU wave is narrower than 'MAX_COPY_SIZE') retire in zstdgpu_ShaderEntry_ExecuteSequences.
+[numthreads(MAX_COPY_SIZE * (1 + ZSTDGPU_SHADER_WARM_SOURCE), 1, 1)]
 void main(uint groupId : SV_GroupId, uint i : SV_GroupThreadId)
 {
     zstdgpu_ExecuteSequences_SRT srt;

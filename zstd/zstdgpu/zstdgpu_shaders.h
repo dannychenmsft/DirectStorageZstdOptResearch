@@ -26,6 +26,18 @@
 #include "zstdgpu_structs.h"
 #include "zstdgpu_lds.h"
 
+// 1 (default) builds the shader paths that load compressed source lines ahead of their serial readers ([Parse Compressed
+// Blocks], [Decompress Literals] and [Execute Sequences]). The `_NoWarm` kernel variants build with 0 for GPUs on which
+// those loads cost more than they save. The CPU reference never warms.
+#ifndef ZSTDGPU_WARM_SOURCE
+#define ZSTDGPU_WARM_SOURCE 1
+#endif
+#if defined(__hlsl_dx_compiler) && ZSTDGPU_WARM_SOURCE
+#define ZSTDGPU_SHADER_WARM_SOURCE 1
+#else
+#define ZSTDGPU_SHADER_WARM_SOURCE 0
+#endif
+
 static void zstdgpu_TypedStoreU8(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) inoutBuffer, uint32_t index, uint32_t value)
 {
 #ifdef __hlsl_dx_compiler
@@ -1679,7 +1691,7 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
     const uint32_t entropyOnly = zstdgpu_DecodeBlockIsEntropyOnly(blockRef.size);
     blockRef.size = zstdgpu_DecodeBlockSize(blockRef.size);
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // The literals header, Huffman tree description and jump table sit in the first lines of the block, the
     // sequences section header and FSE tables right after the literals. The first lines are loaded together
     // and the first read of the block is ordered after them (a block is never 2^30 bytes, so `offs` is
@@ -2240,7 +2252,7 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
         srt.inoutSeqStreamToBlockId[outBlockData.seqStreamIndex]   = blockIndexInFrame;
     }
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // Keeps the warm loads alive: a block is never 2^30 bytes, so the definitions are unchanged.
     tableDefs |= (blockRef.size >> 30u) != 0u ? warmAcc : 0u;
 #endif
@@ -3735,7 +3747,7 @@ ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDec
 // The threads a group adds from thread `kzstdgpu_TgSizeX_DecompressLiterals_WarmBase` on (a multiple of any wave size
 // up to 64 lanes, so they then form waves of their own) to warm the cache with the group's literal streams, while only
 // the first `kzstdgpu_TgSizeX_DecompressLiterals` threads decode, see `zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals`.
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
 static const uint32_t kzstdgpu_TgSizeX_DecompressLiterals_WarmBase = kzstdgpu_TgSizeX_DecompressLiterals > 64u ? kzstdgpu_TgSizeX_DecompressLiterals : 64u;
 static const uint32_t kzstdgpu_TgSizeX_DecompressLiterals_Warm = 64u;
 #else
@@ -3765,7 +3777,7 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
         htLiteralCount
     );
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // The threads from `kzstdgpu_TgSizeX_DecompressLiterals_WarmBase` on, waves of their own that never decode, touch
     // the lines of the group's literal streams just ahead of the stream decoders, so their serial loads hit the cache.
     // A wave's load counter is in order, so only the warm waves wait for these loads; the decoders start right after
@@ -3820,7 +3832,7 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
 
     GroupMemoryBarrierWithGroupSync();
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // The PreInit region is free from here on. `GS_PreInit + i` holds the refill position the decoder of stream `i` of
     // the group publishes (the lowest byte offset it fetched, decreasing), 0 once it is done with the stream.
     ZSTDGPU_BRANCH if (warmLoadSrc && warmLane == 0u)
@@ -3859,7 +3871,7 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
     }
     GroupMemoryBarrierWithGroupSync();
 
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
     // Issued once the table is built: the warm waves never wait for these loads before a barrier.
     uint32_t warmLaneOr = 0u;
     ZSTDGPU_BRANCH if (warmWave)
@@ -4032,7 +4044,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
             DecompressedLiteralsAsDwords[dwordIdx + 1u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
             DecompressedLiteralsAsDwords[dwordIdx + 2u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
             DecompressedLiteralsAsDwords[dwordIdx + 3u] = zstdgpu_DecodeHuffmanLiteralDword(stream, GS_HuffmanTable);
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
             // Publishes the refill position to the warm waves, see `zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals`.
             zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, stream.lastByteOffset);
 #endif
@@ -4054,7 +4066,7 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
             zstdgpu_HuffmanStream_Consume(stream, bitcnt);
             zstdgpu_HuffmanStream_Advance(stream);
         }
-#if defined(__hlsl_dx_compiler)
+#if ZSTDGPU_SHADER_WARM_SOURCE
         // Done: the warm waves stop warming the stream.
         zstdgpu_LdsAtomicMinU32(GS_WarmCursor + literalIndex, 0u);
 #endif
@@ -6550,8 +6562,12 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
 
         ZSTDGPU_LOOP for (; seqIdx < seqEnd; seqIdx += laneCnt)
         {
+#if ZSTDGPU_SHADER_WARM_SOURCE
             // Publishes the batch start to the warm wave, which keeps one batch ahead of it (see zstdgpu_ExecuteSequences_Warm).
             zstdgpu_LdsStoreU32(GS_WarmFront + (laneIdx & (kzstdgpu_ExecuteSequences_WarmFrontCount - 1u)), dstOfs);
+#else
+            ZSTDGPU_UNUSED(GS_WarmFront);
+#endif
 
             const uint32_t batchCnt = zstdgpu_MinU32(seqEnd - seqIdx, laneCnt);
             const bool inBatch = laneIdx < batchCnt;
@@ -6925,8 +6941,14 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
     #include "zstdgpu_lds_decl_undef.h"
 
     // The group's first wave executes the sequences; the second one (threads from the wave width on) only warms the lines
-    // they read, see zstdgpu_ExecuteSequences_Warm.
+    // they read, see zstdgpu_ExecuteSequences_Warm. Without warming, the group has no second wave.
+#if ZSTDGPU_SHADER_WARM_SOURCE
+    const uint32_t groupWaves = 2u;
     const bool warmWave = WaveReadLaneFirst(threadId) >= WaveGetLaneCount();
+#else
+    const uint32_t groupWaves = 1u;
+    const bool warmWave = false;
+#endif
 
     ZSTDGPU_BRANCH if (!warmWave)
     {
@@ -6946,15 +6968,17 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
             zstdgpu_LdsStoreU32(GS_SrcMap + mapIdx, ~0u);
         }
         // No batch started yet.
+#if ZSTDGPU_SHADER_WARM_SOURCE
         for (uint32_t frontIdx = WaveGetLaneIndex(); frontIdx < kzstdgpu_ExecuteSequences_WarmFrontCount; frontIdx += WaveGetLaneCount())
         {
             zstdgpu_LdsStoreU32(GS_WarmFront + frontIdx, 0u);
         }
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
 
     // Retire redundant waves (just recomputing the same result) when the GPU wave is narrower than the group.
-    if (WaveReadLaneFirst(threadId) >= 2u * WaveGetLaneCount())
+    if (WaveReadLaneFirst(threadId) >= groupWaves * WaveGetLaneCount())
         return;
 
     // The warm wave's state: the start of the last batch it warmed.

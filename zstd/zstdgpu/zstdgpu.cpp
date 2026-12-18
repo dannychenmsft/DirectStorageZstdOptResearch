@@ -85,7 +85,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad64.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad32.h"
 #include "ZstdGpuExecuteSequences128.h"
-#include "ZstdGpuExecuteSequences128_NoWarm.h"
+#include "ZstdGpuExecuteSequences128_Pairs.h"
 #include "ZstdGpuExecuteSequences64.h"
 #include "ZstdGpuExecuteSequences32.h"
 #include "ZstdGpuFinaliseSequenceOffsets.h"
@@ -615,7 +615,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, Persisted FSE Tables)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_2_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=2, LDS Out Cache= 32 Sequences)")    \
     ZSTDGPU_KERNEL(ExecuteSequences128                              ,   L"Execute Sequences 128")                                               \
-    ZSTDGPU_KERNEL(ExecuteSequences128_NoWarm                       ,   L"Execute Sequences 128 (No Source Warming)")                           \
+    ZSTDGPU_KERNEL(ExecuteSequences128_Pairs                        ,   L"Execute Sequences 128 (Sequence Pairs)")                              \
     ZSTDGPU_KERNEL(ExecuteSequences64                               ,   L"Execute Sequences 64")                                                \
     ZSTDGPU_KERNEL(ExecuteSequences32                               ,   L"Execute Sequences 32")                                                \
     ZSTDGPU_KERNEL(FinaliseSequenceOffsets                          ,   L"Finalise Sequence Offsets")                                           \
@@ -1132,13 +1132,15 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
 
         // Qualcomm (Adreno): warming the compressed source ahead of its serial readers costs more than it saves, so the
         // kernels that warm it are replaced with their `_NoWarm` variants and stage 0 skips [Parse Frames :: Warm Frame
-        // Starts]. The Execute Sequences variant has 128-lane groups, which cover any wave width up to 128 lanes.
+        // Starts]. Fusing a batch's matches into wave-wide groups costs more than it saves there too, so Execute Sequences
+        // uses the `_Pairs` variant, which runs a batch's sequences two at a time without warming. It has 128-lane groups,
+        // which cover any wave width up to 128 lanes.
         if (desc.VendorId == 0x4D4F4351 /* "QCOM" */ || desc.VendorId == 0x5143)
         {
             context->warmSource = false;
             ZSTDGPU_KERNEL_MAP(ParseCompressedBlocks, ParseCompressedBlocks_NoWarm);
             ZSTDGPU_KERNEL_MAP(InitHuffmanTableAndDecompressLiterals, InitHuffmanTableAndDecompressLiterals_NoWarm);
-            ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences128_NoWarm);
+            ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences128_Pairs);
         }
 #endif
         #undef ZSTDGPU_KERNEL_GET

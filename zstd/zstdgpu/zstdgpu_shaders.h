@@ -37,6 +37,15 @@
 #else
 #define ZSTDGPU_SHADER_WARM_SOURCE 0
 #endif
+// ZSTDGPU_EXECUTE_SEQUENCES_PAIRS (default 0) makes Execute Sequences run each batch's sequences two at a time instead of
+// fusing their matches into wave-wide groups (see zstdgpu_ExecuteSequences_Lit). The warm wave follows the batch starts
+// that only the fused path publishes, so the pair path cannot warm.
+#ifndef ZSTDGPU_EXECUTE_SEQUENCES_PAIRS
+#define ZSTDGPU_EXECUTE_SEQUENCES_PAIRS 0
+#endif
+#if ZSTDGPU_EXECUTE_SEQUENCES_PAIRS && ZSTDGPU_SHADER_WARM_SOURCE
+#error "ZSTDGPU_EXECUTE_SEQUENCES_PAIRS requires ZSTDGPU_WARM_SOURCE 0"
+#endif
 
 static void zstdgpu_TypedStoreU8(ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) inoutBuffer, uint32_t index, uint32_t value)
 {
@@ -6537,6 +6546,62 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
                                          ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_SrcMap,
                                          ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_WarmFront)
 {
+#if ZSTDGPU_EXECUTE_SEQUENCES_PAIRS
+    ZSTDGPU_UNUSED(GS_SeqStartTags);
+    ZSTDGPU_UNUSED(GS_LitHist);
+    ZSTDGPU_UNUSED(GS_SrcMap);
+    ZSTDGPU_UNUSED(GS_WarmFront);
+    ZSTDGPU_BRANCH if (seqIdx < seqEnd)
+    {
+        // Each lane loads one record of a wave-wide batch (one coalesced load), the loop broadcasts them two at a time,
+        // and the next batch is loaded while the current one executes. Clamped indices keep loads in range without branches.
+        const uint32_t laneCnt = WaveGetLaneCount();
+        const uint32_t laneIdx = WaveGetLaneIndex();
+        const uint32_t lastSeqIdx = seqEnd - 1u;
+
+        uint32_t d0 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, zstdgpu_MinU32(seqIdx + laneIdx, lastSeqIdx))];
+        uint32_t d1 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, zstdgpu_MinU32(seqIdx + laneIdx, lastSeqIdx))];
+
+        ZSTDGPU_LOOP for (; seqIdx < seqEnd; seqIdx += laneCnt)
+        {
+            const uint32_t nextIdx = zstdgpu_MinU32(seqIdx + laneCnt + laneIdx, lastSeqIdx);
+            const uint32_t n0 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, nextIdx)];
+            const uint32_t n1 = srt.inDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, nextIdx)];
+
+            const uint32_t batchCnt = zstdgpu_MinU32(seqEnd - seqIdx, laneCnt);
+            uint32_t k = 0;
+            // Sequence k's match copy and k+1's literal copy are independent: different source buffers, non-overlapping destinations.
+            ZSTDGPU_LOOP for (; k + 1u < batchCnt; k += 2u)
+            {
+                const uint32_t a0 = WaveReadLaneAt(d0, k);
+                const uint32_t a1 = WaveReadLaneAt(d1, k);
+                const uint32_t b0 = WaveReadLaneAt(d0, k + 1u);
+                const uint32_t b1 = WaveReadLaneAt(d1, k + 1u);
+                zstdgpu_Sequence seq0, seq1;
+                seq0.llen = zstdgpu_SeqUnpackLLen(a0);
+                seq0.mlen = zstdgpu_SeqUnpackMLen(a0, a1);
+                seq0.offs = zstdgpu_SeqUnpackOffs(a1);
+                seq1.llen = zstdgpu_SeqUnpackLLen(b0);
+                seq1.mlen = zstdgpu_SeqUnpackMLen(b0, b1);
+                seq1.offs = zstdgpu_SeqUnpackOffs(b1);
+                zstdgpu_ExecuteSequencePair_FusedCopy(srt.inoutUnCompressedFramesData, dstOfs, litBuf, litOfs, seq0, seq1, dstEnd);
+            }
+            // Tail: only the final batch can hold an odd count, since the wave width is even.
+            ZSTDGPU_BRANCH if (k < batchCnt)
+            {
+                const uint32_t a0 = WaveReadLaneAt(d0, k);
+                const uint32_t a1 = WaveReadLaneAt(d1, k);
+                zstdgpu_Sequence seq;
+                seq.llen = zstdgpu_SeqUnpackLLen(a0);
+                seq.mlen = zstdgpu_SeqUnpackMLen(a0, a1);
+                seq.offs = zstdgpu_SeqUnpackOffs(a1);
+                zstdgpu_ExecuteSequence_FusedCopy(srt.inoutUnCompressedFramesData, dstOfs, litBuf, litOfs, seq, dstEnd);
+            }
+            d0 = n0;
+            d1 = n1;
+        }
+    }
+#else
     ZSTDGPU_BRANCH if (seqIdx < seqEnd)
     {
         // NOTE(pamartis): these are still uniform variables HLSL has no way of enforcing....
@@ -6838,6 +6903,7 @@ static void zstdgpu_ExecuteSequences_Lit(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequ
             d1 = n1;
         }
     }
+#endif
 
     // NOTE(pamartis): copy remaining literals. If there's no sequences, we copy the entire literal block.
     ZSTDGPU_ASSERT(litEnd - litOfs == dstEnd - dstOfs);
@@ -6950,6 +7016,7 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
     const bool warmWave = false;
 #endif
 
+#if !ZSTDGPU_EXECUTE_SEQUENCES_PAIRS
     ZSTDGPU_BRANCH if (!warmWave)
     {
         // LDS holds whatever earlier workgroups left there; batch tags are unique within a frame, so clearing once per frame suffices.
@@ -6976,6 +7043,10 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
 #endif
     }
     GroupMemoryBarrierWithGroupSync();
+#else
+    // The pair path uses no LDS.
+    ZSTDGPU_UNUSED(warmWave);
+#endif
 
     // Retire redundant waves (just recomputing the same result) when the GPU wave is narrower than the group.
     if (WaveReadLaneFirst(threadId) >= groupWaves * WaveGetLaneCount())

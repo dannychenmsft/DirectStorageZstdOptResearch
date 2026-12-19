@@ -1510,7 +1510,8 @@ static int demoRun(void *demoCtx)
                 {
                     errno = 0;
                     wchar_t *end = NULL;
-                    uint32_t value = (uint32_t)wcstol(argv[argi], &end, 10);
+                    const long parsed = wcstol(argv[argi], &end, 10);
+                    uint32_t value = (uint32_t)parsed;
                     if (*end == L'\0' && ERANGE != errno)
                     {
                         if (nextRepCount)
@@ -1540,7 +1541,7 @@ static int demoRun(void *demoCtx)
                             outSlots = value;
                         else if (nextSlotsPerMiB)
                         {
-                            if (0 == value)
+                            if (parsed <= 0)
                                 badArg = true;
                             else
                                 slotsPerMiBArg = value;
@@ -1663,11 +1664,11 @@ static int demoRun(void *demoCtx)
                 {
                     ssm = true;
                     // Single submission cannot read counters back from the GPU, so every scratch
-                    // size must be known up front. Sequence/literal scratch is covered by a
-                    // provable bound derived from the decompressed size, but block count cannot be
-                    // bounded that way at all (an empty RAW block regenerates zero bytes), so we
-                    // supply exact counts. This is the cheap block-header hop -- it does NOT
-                    // descend into literal/sequence sections the way --seq-cnt does.
+                    // size must be known up front. '--ssm' decodes through a session: literal and
+                    // sequence scratch comes from a provable bound derived from the decompressed
+                    // size, and block slots from the block-slot allowance, because block count
+                    // cannot be bounded by the decompressed size (an empty RAW block regenerates
+                    // zero bytes). The session does not use the exact counts blkCnt asks for.
                     blkCnt = true;
                 }
                 else if (0 == wcscmp(argv[argi], L"--warmup"))
@@ -1680,12 +1681,17 @@ static int demoRun(void *demoCtx)
                     badArg = true;
                 }
             }
+            // An option whose value is validated must not be the last argument without one.
+            if (nextOutKb || nextOutSlots || nextSlotsPerMiB)
+            {
+                badArg = true;
+            }
             /*
-             *  --force-est-blk drops the exact block counts of the host pre-scan. A session always
-             *  sizes its per-type block slots from the default allowance (or --out-slots /
-             *  --slots-per-mib), so this no longer changes session sizing. On a dispatch with more
-             *  blocks of a type than the allowance, the decode is WRONG -- it must say so through
-             *  the frame status buffer rather than exiting 0 with corrupt output.
+             *  --force-est-blk drops the exact block counts of the host pre-scan. A session never
+             *  uses them: it sizes its block slots from the default allowance (or --out-slots /
+             *  --slots-per-mib), so with '--ssm' this option does not change what runs. On a
+             *  dispatch with more blocks of a type than the allowance, the decode is WRONG -- it
+             *  must say so through the frame status buffer rather than exiting 0 with corrupt output.
              */
             if (forceEstBlk)
             {
@@ -2144,6 +2150,18 @@ static int demoRun(void *demoCtx)
         if (0 != slotsPerMiBArg)
         {
             slotsPerMiB = slotsPerMiBArg;
+        }
+
+        // Report a block-slot allowance the library cannot size for this budget (e.g. more block slots than a session
+        // supports) here, instead of through zstdgpu_GetSessionRequirement's argument check.
+        uint32_t maxSessionBudget = 0;
+        if (ZSTDGPU_ENUM_CONST(StatusSuccess) != zstdgpu_GetSessionBudgetForScratch(&maxSessionBudget, persistentContext, UINT64_MAX, maxBatchFrames, slotsPerMiB) ||
+            maxSessionBudget < sessionBudget)
+        {
+            debugPrint(L"[ERROR] A session of %u frames per batch and %u block slots per MiB (0 = library default) cannot be sized for a "
+                       L"%u-byte output budget; the largest it supports is %u bytes.\n", maxBatchFrames, slotsPerMiB, sessionBudget, maxSessionBudget);
+            ctx->retv = 1;
+            return 0;
         }
 
         static const uint32_t kSessionBatchesInFlight = 2;

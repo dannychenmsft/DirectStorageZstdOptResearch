@@ -457,6 +457,11 @@ static void zstdgpu_Test_DecompressHuffmanWeights(zstdgpu_ResourceDataCpu & cpuR
     ZSTDGPU_UNUSED(gpuReadbackRes);
     ZSTDGPU_UNUSED(zstdDataBufferSize);
 
+    // The library leaves no weights to check when the literal kernel decodes them in LDS; its HufRefs then
+    // describe whole Huffman tree descriptions, which the weight kernels cannot replay.
+    if (NULL == gpuReadbackRes.DecompressedHuffmanWeights)
+        return;
+
     // NOTE(pamartis): Validate GPU data first against reference
     if (chkGpu)
     {
@@ -591,7 +596,8 @@ static void zstdgpu_Test_DecompressLiterals(zstdgpu_ResourceDataCpu & cpuRes, zs
 
         for (uint32_t groupId = 0; groupId < groupCount; ++groupId)
         {
-            zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(srt, groupId, 0, 1);
+            // The library leaves no decoded weights to read back when the literal kernel decodes them in LDS.
+            zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals_Impl(srt, groupId, 0, 1, NULL == gpuReadbackRes.DecompressedHuffmanWeights);
         }
         gpuReadbackRes.LitGroupEndPerHuffmanTable = tmpLitGroupEndPerHuffmanTable;
 
@@ -843,7 +849,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
                                      + zstdRleBlockCount
                                      + zstdCmpBlockCount;
 
-    zstdgpu_ResourceInfo_Stage_1_Init(&zstdInfo, zstdRawBlockCount, zstdRleBlockCount, zstdCmpBlockCount, /* fseArenaStreamCapacity */ kzstdgpu_FseArena_MinStreamCapacity, /* seqTablesInKernel */ false);
+    zstdgpu_ResourceInfo_Stage_1_Init(&zstdInfo, zstdRawBlockCount, zstdRleBlockCount, zstdCmpBlockCount, /* fseArenaStreamCapacity */ kzstdgpu_FseArena_MinStreamCapacity, /* seqTablesInKernel */ false, /* hufWeightsInKernel */ false);
     zstdgpu_ResourceDataCpu_InitFromHeap(&zstdCpu, &zstdInfo);
 
     // NOTE(pamartis):On CPU, lookback regions for PerFrameBlockCount{RAW,RLE,CMP,All} and
@@ -926,7 +932,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
     // Parse Compressed Blocks on CPU with the same code we use on GPU
     {
         zstdgpu_ParseCompressedBlocks_SRT srt;
-        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount);
+        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount, /* hufWeightsInKernel */ 0u);
         zstdgpu_Srt_FillInline(srt, srt.workItemCount);
 
         for (uint32_t i = 0; i < zstdCmpBlockCount; ++i)

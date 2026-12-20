@@ -172,6 +172,9 @@ ZSTDGPU_SRT_BEGIN(InitHuffmanTableAndDecompressLiterals, Indirect)
     ZSTDGPU_SRT_USE_BIND_GROUP(LiteralDwords)
     ZSTDGPU_SRT_USE_BIND_GROUP(HuffmanWeights)
 
+    // Read only by the variant that decodes the Huffman weights itself (see `hufWeightsInKernel`).
+    ZSTDGPU_SRT_BUF_RO_STRUCT(zstdgpu_OffsetAndSize         , HufRefs                       )
+
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , tgOffset                      )
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , workItemCount                 )
     ZSTDGPU_SRT_CONST(uint32_t                              , streamsPerGroup               )
@@ -424,6 +427,10 @@ ZSTDGPU_SRT_BEGIN(ParseCompressedBlocks, Indirect)
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , workItemCount                 )
     ZSTDGPU_SRT_CONST(uint32_t                              , compressedBufferSizeInBytes   )
     ZSTDGPU_SRT_CONST(uint32_t                              , frameCount                    )
+    // Non-zero when the literal kernel decodes the Huffman weights itself: each `HufRefs` entry then
+    // refers to the whole weight description (the bytes after its header byte, with the header byte as
+    // the size), and the FSE headers of the weights and the weight counts are not written.
+    ZSTDGPU_SRT_CONST(uint32_t                              , hufWeightsInKernel            )
 
     ZSTDGPU_SRT_CONST_INLINE(uint32_t                       , compressedBlockCount          )
 ZSTDGPU_SRT_END()

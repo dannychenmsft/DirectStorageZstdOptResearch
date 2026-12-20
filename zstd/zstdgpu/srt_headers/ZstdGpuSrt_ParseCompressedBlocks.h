@@ -31,11 +31,12 @@ typedef struct zstdgpu_ParseCompressedBlocks_Consts
     uint32_t    workItemCount;
     uint32_t    compressedBufferSizeInBytes;
     uint32_t    frameCount;
+    uint32_t    hufWeightsInKernel;
 } zstdgpu_ParseCompressedBlocks_Consts;
 
 ConstantBuffer<zstdgpu_ParseCompressedBlocks_Consts> ZstdConstants_ParseCompressedBlocks : register(b0);
 
-#define ZSTDGPU_SRT_RS_ParseCompressedBlocks ZSTDGPU_SRT_RS_BIND_GROUP_ParseBlocksWrite ", SRV(t0)" ", SRV(t1)" ", SRV(t2)" ", SRV(t3)" ", SRV(t4)" ", RootConstants(b0, num32BitConstants=4)"
+#define ZSTDGPU_SRT_RS_ParseCompressedBlocks ZSTDGPU_SRT_RS_BIND_GROUP_ParseBlocksWrite ", SRV(t0)" ", SRV(t1)" ", SRV(t2)" ", SRV(t3)" ", SRV(t4)" ", RootConstants(b0, num32BitConstants=5)"
 
 static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseCompressedBlocks_SRT) srt)
 {
@@ -50,6 +51,7 @@ static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_ParseCompressedBlocks_S
     srt.workItemCount                   = ZstdConstants_ParseCompressedBlocks.workItemCount;
     srt.compressedBufferSizeInBytes     = ZstdConstants_ParseCompressedBlocks.compressedBufferSizeInBytes;
     srt.frameCount                      = ZstdConstants_ParseCompressedBlocks.frameCount;
+    srt.hufWeightsInKernel              = ZstdConstants_ParseCompressedBlocks.hufWeightsInKernel;
     // fixup code for executeIndirectWorkaround
     ZSTDGPU_BRANCH if (int32_t(srt.workItemCount) < 0)
     {
@@ -65,7 +67,8 @@ static void zstdgpu_Srt_Fill(zstdgpu_ParseCompressedBlocks_SRT &srt, const zstdg
                              uint32_t     tgOffset,
                              uint32_t     workItemCount,
                              uint32_t     compressedBufferSizeInBytes,
-                             uint32_t     frameCount)
+                             uint32_t     frameCount,
+                             uint32_t     hufWeightsInKernel)
 {
     zstdgpu_Srt_FillBindGroup_ParseBlocksWrite(srt, cpuRes);
 
@@ -78,6 +81,7 @@ static void zstdgpu_Srt_Fill(zstdgpu_ParseCompressedBlocks_SRT &srt, const zstdg
     srt.workItemCount                   = workItemCount;
     srt.compressedBufferSizeInBytes     = compressedBufferSizeInBytes;
     srt.frameCount                      = frameCount;
+    srt.hufWeightsInKernel              = hufWeightsInKernel;
 }
 
 #endif

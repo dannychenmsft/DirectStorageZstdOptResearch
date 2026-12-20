@@ -90,6 +90,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuFinaliseSequenceOffsets.h"
 #include "ZstdGpuInitFseTable.h"
 #include "ZstdGpuInitHuffmanTableAndDecompressLiterals.h"
+#include "ZstdGpuInitHuffmanTableAndDecompressLiterals_LdsWeights.h"
 #include "ZstdGpuInitResources.h"
 #include "ZstdGpuMemset.h"
 #include "ZstdGpuMemsetMemcpy.h"
@@ -615,6 +616,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(FinaliseSequenceOffsets                          ,   L"Finalise Sequence Offsets")                                           \
     ZSTDGPU_KERNEL(InitFseTable                                     ,   L"Init Fse Table")                                                      \
     ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals            ,   L"Init Huffman Table and Decompress Literals")                          \
+    ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals_LdsWeights ,   L"Init Huffman Table and Decompress Literals (Huffman Weights Decoded in LDS)") \
     ZSTDGPU_KERNEL(InitResources                                    ,   L"Init Resources")                                                      \
     ZSTDGPU_KERNEL(Memset                                           ,   L"Memset")                                                              \
     ZSTDGPU_KERNEL(MemsetMemcpy                                     ,   L"Memset-Memcpy")                                                       \
@@ -781,6 +783,8 @@ struct zstdgpu_PersistentContextImpl
     uint32_t                DecompressSequences_StreamsPerGroup;
     // The [Decompress Sequences] kernel builds the LL/OF/ML decode tables in LDS, so none are persisted.
     bool                    DecompressSequences_BuildsSeqTables;
+    // The literal kernel decodes each table's Huffman weights in LDS, so no decoded weights are persisted.
+    bool                    DecompressLiterals_BuildsHufWeights;
     uint32_t                DecompressSequences_FseArenaStreamCapacity;
     // Arena-backed [Decompress Sequences] kernel for batches beyond the FSE arena capacity; the default kernel
     // reads the FSE tables of every compressed block. NULL on adapters without an FSE arena (zero capacity).
@@ -836,6 +840,7 @@ struct zstdgpu_PerRequestContextImpl
     uint32_t                DecompressLiterals_StreamsPerGroup;
     uint32_t                DecompressSequences_StreamsPerGroup;
     bool                    DecompressSequences_BuildsSeqTables;
+    bool                    DecompressLiterals_BuildsHufWeights;
     uint32_t                DecompressSequences_FseArenaStreamCapacity;
     d3d12aid_ComputeRsPs    DecompressSequencesFseArena;
     ID3D12CommandSignature *DecompressSequencesFseArena_CmdSig;
@@ -1015,6 +1020,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
 
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
         context->DecompressSequences_BuildsSeqTables = false;
+        context->DecompressLiterals_BuildsHufWeights = false;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
         context->DecompressSequencesFseArena_StreamsPerGroup = 0;
 #if defined(_GAMING_XBOX)
@@ -1057,6 +1063,9 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_LdsFseSeg32);
             context->DecompressSequences_StreamsPerGroup = 1;
             context->DecompressSequences_BuildsSeqTables = true;
+            // Decodes each table's Huffman weights in LDS, so no batch keeps decoded weights in memory.
+            ZSTDGPU_KERNEL_MAP(InitHuffmanTableAndDecompressLiterals, InitHuffmanTableAndDecompressLiterals_LdsWeights);
+            context->DecompressLiterals_BuildsHufWeights = true;
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }
         else if (desc.VendorId == 0x10de)
@@ -1067,6 +1076,9 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_LdsFseSeg32);
             context->DecompressSequences_StreamsPerGroup = 1;
             context->DecompressSequences_BuildsSeqTables = true;
+            // Decodes each table's Huffman weights in LDS, so no batch keeps decoded weights in memory.
+            ZSTDGPU_KERNEL_MAP(InitHuffmanTableAndDecompressLiterals, InitHuffmanTableAndDecompressLiterals_LdsWeights);
+            context->DecompressLiterals_BuildsHufWeights = true;
 
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }
@@ -1215,6 +1227,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
         context->DecompressLiterals_StreamsPerGroup = persistentContext->DecompressLiterals_StreamsPerGroup;
         context->DecompressSequences_StreamsPerGroup = persistentContext->DecompressSequences_StreamsPerGroup;
         context->DecompressSequences_BuildsSeqTables = persistentContext->DecompressSequences_BuildsSeqTables;
+        context->DecompressLiterals_BuildsHufWeights = persistentContext->DecompressLiterals_BuildsHufWeights;
         context->DecompressSequences_FseArenaStreamCapacity = persistentContext->DecompressSequences_FseArenaStreamCapacity;
         context->DecompressSequencesFseArena = persistentContext->DecompressSequencesFseArena;
         context->DecompressSequencesFseArena_CmdSig = persistentContext->DecompressSequencesFseArena_CmdSig;
@@ -1905,7 +1918,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_GetGpuMemoryRequirement(uint64_t *outDefaultHeapByt
         {
             uint32_t cntRaw, cntRle, cntCmp;
             zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
+            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables, req->DecompressLiterals_BuildsHufWeights);
 
         }
         else if (stageIndex == 2)
@@ -1958,7 +1971,7 @@ static void zstdgpu_GetAllStageGpuMemoryRequirementInternal(uint64_t *outDefault
     zstdgpu_ResourceInfo_Stage_0_Init(&req->resInfo, req->zstdFrameCount, req->zstdCompressedFramesByteCount, zstdgpu_HasFlag(req->setupFlags, kzstdgpu_SetupFlags_InputsGpuMemory) ? 1u : 0u);
 
     zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-    zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
+    zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables, req->DecompressLiterals_BuildsHufWeights);
 
     zstdgpu_RecomputeAndRetrieveBlockInfoConstants(&cntLit, &cntSeq, &arenaBytes, req);
     zstdgpu_ResourceInfo_Stage_2_Init(&req->resInfo, cntLit, cntSeq, arenaBytes, req->zstdUncompressedFramesByteCount, req->zstdUncompressedFrameCount);
@@ -2238,7 +2251,8 @@ static uint32_t zstdgpu_SessionComputeSizing(zstdgpu_SessionSizing *out, const z
     zstdgpu_ResourceInfo_Stage_0_Init(info, maxFramesPerBatch, 4u, /* externalData */ 1u);
     zstdgpu_ResourceInfo_Stage_1_Init(info, out->blockSlots, out->blockSlots, out->blockSlots,
                                       zstdgpu_PartialFseArenaStreamCapacity(persistent->DecompressSequences_FseArenaStreamCapacity, out->blockSlots),
-                                      persistent->DecompressSequences_BuildsSeqTables);
+                                      persistent->DecompressSequences_BuildsSeqTables,
+                                      persistent->DecompressLiterals_BuildsHufWeights);
     zstdgpu_ResourceInfo_Stage_2_Init(info, cntLit, cntSeq, arenaBytes, 4u, maxFramesPerBatch);
 
     if (!zstdgpu_ResourceInfo_SizesAreExact(info))
@@ -2757,7 +2771,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_SubmitWithInternalMemory(zstdgpu_PerRequestContext 
         {
             uint32_t cntRaw, cntRle, cntCmp;
             zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
+            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables, req->DecompressLiterals_BuildsHufWeights);
         }
         else if (stageIndex == 2)
         {
@@ -3820,7 +3834,7 @@ void zstdgpu_SubmitStage1(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
 
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Parse Compressed Blocks]");
-        zstdgpu_Bind_ParseCompressedBlocks_Stage1(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize, req->zstdFrameCount);
+        zstdgpu_Bind_ParseCompressedBlocks_Stage1(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize, req->zstdFrameCount, req->DecompressLiterals_BuildsHufWeights ? 1u : 0u);
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
 
         ZSTDGPU_KERNEL_SCOPE(ParseCompressedBlocks, cmdList,
@@ -4197,10 +4211,14 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
             // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch.
             // Slot 2 = table type (0=HufW, 1=LLen, 2=Offs, 3=MLen); the shader derives the bases from Counters.
 
-            PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"FSEs for Huffman Weights");
-            cmdList->SetComputeRoot32BitConstant(kzstdgpu_SrtConstsRootSlot_InitFseTable, 0u /* HufW */, 2);
-            zstdgpu_DispatchIndirect(cmdList, InitFseTable, FseHufW);
-            PIXEndEvent(cmdList);
+            // The literal kernel decodes FSE-compressed Huffman weights with a table it builds in LDS.
+            if (!req->DecompressLiterals_BuildsHufWeights)
+            {
+                PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"FSEs for Huffman Weights");
+                cmdList->SetComputeRoot32BitConstant(kzstdgpu_SrtConstsRootSlot_InitFseTable, 0u /* HufW */, 2);
+                zstdgpu_DispatchIndirect(cmdList, InitFseTable, FseHufW);
+                PIXEndEvent(cmdList);
+            }
 
             // [Decompress Sequences] builds its own sequence tables in the FSE arena or in LDS.
             if (0 == zstdgpu_GetBatchFseArenaStreamCapacity(req) && !req->DecompressSequences_BuildsSeqTables)
@@ -4235,27 +4253,31 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         PIXEndEvent(cmdList);
     }
 
-    // Run Decompression of FSE-compressed Huffman Weights
+    // [Init Huffman Table and Decompress Literals] decodes the weights itself when it builds them in LDS.
+    if (!req->DecompressLiterals_BuildsHufWeights)
     {
-        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Huffman Weights]");
-        // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
-        zstdgpu_Bind_DecompressHuffmanWeights_Stage2(cmdList, req->srts, req->resData.gpuOnly);
+        // Run Decompression of FSE-compressed Huffman Weights
+        {
+            PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decompress Huffman Weights]");
+            // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
+            zstdgpu_Bind_DecompressHuffmanWeights_Stage2(cmdList, req->srts, req->resData.gpuOnly);
 
-        ZSTDGPU_KERNEL_SCOPE(DecompressHuffmanWeights, cmdList,
-            zstdgpu_DispatchIndirect(cmdList, DecompressHuffmanWeights, DecompressHuffmanWeights);
-        );
-        PIXEndEvent(cmdList);
-    }
-    // Run Decoding of Uncompressed Huffman Weights (can merge with FSE decompression before barrier)
-    {
-        PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decode Uncompressed Huffman Weights]");
-        // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
-        zstdgpu_Bind_DecodeHuffmanWeights_Stage2(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize);
+            ZSTDGPU_KERNEL_SCOPE(DecompressHuffmanWeights, cmdList,
+                zstdgpu_DispatchIndirect(cmdList, DecompressHuffmanWeights, DecompressHuffmanWeights);
+            );
+            PIXEndEvent(cmdList);
+        }
+        // Run Decoding of Uncompressed Huffman Weights (can merge with FSE decompression before barrier)
+        {
+            PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Decode Uncompressed Huffman Weights]");
+            // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
+            zstdgpu_Bind_DecodeHuffmanWeights_Stage2(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize);
 
-        ZSTDGPU_KERNEL_SCOPE(DecodeHuffmanWeights, cmdList,
-            zstdgpu_DispatchIndirect(cmdList, DecodeHuffmanWeights, DecodeHuffmanWeights);
-        );
-        PIXEndEvent(cmdList);
+            ZSTDGPU_KERNEL_SCOPE(DecodeHuffmanWeights, cmdList,
+                zstdgpu_DispatchIndirect(cmdList, DecodeHuffmanWeights, DecodeHuffmanWeights);
+            );
+            PIXEndEvent(cmdList);
+        }
     }
 
     // Needed by Initialisation of Huffman Tables
@@ -4601,6 +4623,12 @@ ZSTDGPU_API uint32_t zstdgpu_RetrieveGpuResults(zstdgpu_ResourceDataCpu *outGpuR
 {
 #if ZSTDGPU_ENABLE_GPU_RESULTS_READBACK
     zstdgpu_ResourceDataCpu_InitFromResourceDataGpu(outGpuResources, &req->resData);
+    if (req->DecompressLiterals_BuildsHufWeights)
+    {
+        // The literal kernel decoded the Huffman weights in LDS, so these buffers hold nothing to validate.
+        outGpuResources->DecompressedHuffmanWeights = NULL;
+        outGpuResources->DecompressedHuffmanWeightCount = NULL;
+    }
     return 1;
 #else
     ZSTDGPU_UNUSED(req);

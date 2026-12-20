@@ -1580,7 +1580,7 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
             {
                 const uint32_t fseProbOffs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
 
-                #define ALLOCATE_FSE_TABLE_INDEX(name)                                      \
+                #define ALLOCATE_FSE_TABLE_INDEX_NO_PARSE(name)                             \
                     const uint32_t fseWaveTableCount##name = WaveActiveCountBits(true);     \
                     uint32_t fseWaveTableStart##name = 0;                                   \
                     if (WaveIsFirstLane())                                                  \
@@ -1594,25 +1594,44 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
                     fseTableIndex##name = zstdgpu_ComputeFseIndex##name(                    \
                         WaveReadLaneFirst(fseWaveTableStart##name) + WavePrefixCountBits(true),\
                         srt.compressedBlockCount                                            \
-                    );                                                                      \
+                    )
+
+                #define ALLOCATE_FSE_TABLE_INDEX(name)                                      \
+                    ALLOCATE_FSE_TABLE_INDEX_NO_PARSE(name);                                \
                     zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndex##name, kzstdgpu_FseProbMaxAccuracy_##name, srt.compressedBlockCount)
 
-                ALLOCATE_FSE_TABLE_INDEX(HufW);
+                ALLOCATE_FSE_TABLE_INDEX_NO_PARSE(HufW);
+
+                zstdgpu_OffsetAndSize fseCompressedHuffmanWeights;
+                if (0 != srt.hufWeightsInKernel)
+                {
+                    // The literal kernel parses the FSE header and decodes the weights itself:
+                    // reference the whole description, with `headerByte` (< 128) as its size.
+                    fseCompressedHuffmanWeights.offs = fseProbOffs;
+                    fseCompressedHuffmanWeights.size = headerByte;
+                    zstdgpu_Forward_BitBuffer_Skip(buffer, headerByte);
+                }
+                else
+                {
+                    zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndexHufW, kzstdgpu_FseProbMaxAccuracy_HufW, srt.compressedBlockCount);
+
+                    fseCompressedHuffmanWeights.offs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
+                    fseCompressedHuffmanWeights.size = headerByte - (fseCompressedHuffmanWeights.offs - fseProbOffs);
+                    zstdgpu_Forward_BitBuffer_Skip(buffer, fseCompressedHuffmanWeights.size);
+
+                    ZSTDGPU_ASSERT(fseCompressedHuffmanWeights.offs - fseProbOffs < headerByte);
+                }
 
                 fseTableIndexHufW -= zstdgpu_ComputeFseIndexHufW(0, srt.compressedBlockCount);
 
-                zstdgpu_OffsetAndSize fseCompressedHuffmanWeights;
-                fseCompressedHuffmanWeights.offs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
-                fseCompressedHuffmanWeights.size = headerByte - (fseCompressedHuffmanWeights.offs - fseProbOffs);
-                zstdgpu_Forward_BitBuffer_Skip(buffer, fseCompressedHuffmanWeights.size);
-
                 srt.inoutHufRefs[fseTableIndexHufW] = fseCompressedHuffmanWeights;
 
-                // NOTE(pamartis): We write zero here to initialize `counts` because the actual number
-                // of Huffman Weights becomes known after they are decompressed (which happens in another kernel)
-                srt.inoutDecompressedHuffmanWeightCount[fseTableIndexHufW] = 0;
-
-                ZSTDGPU_ASSERT(fseCompressedHuffmanWeights.offs - fseProbOffs < headerByte);
+                if (0 == srt.hufWeightsInKernel)
+                {
+                    // NOTE(pamartis): We write zero here to initialize `counts` because the actual number
+                    // of Huffman Weights becomes known after they are decompressed (which happens in another kernel)
+                    srt.inoutDecompressedHuffmanWeightCount[fseTableIndexHufW] = 0;
+                }
 
                 // +1: account for `headerByte`
                 compressedSize -= headerByte + 1;
@@ -1644,16 +1663,26 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
                 uncompressedHuffmanWeights.size = (huffWeightCnt + 1) >> 1;
                 zstdgpu_Forward_BitBuffer_Skip(buffer, uncompressedHuffmanWeights.size);
 
+                // +1: account for `headerByte`
+                compressedSize -= uncompressedHuffmanWeights.size + 1;
+
                 // NOTE(pamartis): store the reference to the uncompressed weights at the end of the stream
                 // to save memory and use `compressedBlockCount` references for both FSE-compressed and
                 // uncompressed references
                 fseTableIndexHufW = srt.compressedBlockCount - 1 - fseTableIndexHufW;
 
-                srt.inoutHufRefs[fseTableIndexHufW] = uncompressedHuffmanWeights;
-                zstdgpu_TypedStoreU8(srt.inoutDecompressedHuffmanWeightCount, fseTableIndexHufW, huffWeightCnt);
-
-                // +1: account for `headerByte`
-                compressedSize -= uncompressedHuffmanWeights.size + 1;
+                if (0 != srt.hufWeightsInKernel)
+                {
+                    // The literal kernel decodes the weights itself: `headerByte` (>= 128) as the size
+                    // tells it the weights are stored directly and how many there are.
+                    uncompressedHuffmanWeights.size = headerByte;
+                    srt.inoutHufRefs[fseTableIndexHufW] = uncompressedHuffmanWeights;
+                }
+                else
+                {
+                    srt.inoutHufRefs[fseTableIndexHufW] = uncompressedHuffmanWeights;
+                    zstdgpu_TypedStoreU8(srt.inoutDecompressedHuffmanWeightCount, fseTableIndexHufW, huffWeightCnt);
+                }
             }
         }
         else
@@ -2883,8 +2912,28 @@ static void zstdgpu_ShaderEntry_DecodeHuffmanWeights(ZSTDGPU_PARAM_INOUT(zstdgpu
 ZSTDGPU_PRE_INIT_HUFFMAN_TABLE_LDS(0, PreInitHuffmanTable);
 #include "zstdgpu_lds_decl_undef.h"
 
+// Huffman weight `weightId` of table `tableId`: from the nibble-packed weight buffer, or with `weightsInLds`,
+// from `GS_LdsWeights`, which holds one weight per dword (see zstdgpu_DecodeHuffmanWeightsToLds).
+static inline uint32_t zstdgpu_LoadHuffmanWeight(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) HuffmanWeights,
+                                                 uint32_t tableId,
+                                                 uint32_t weightId,
+                                                 bool weightsInLds,
+                                                 ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_LdsWeights)
+{
+    if (weightsInLds)
+        return zstdgpu_LdsLoadU32(GS_LdsWeights + weightId);
+    return (HuffmanWeights[tableId * kzstdgpu_HuffmanWeightBytesPerTable + (weightId >> 1u)] >> ((weightId & 1u) * 4u)) & 0xfu;
+}
+
 static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) HuffmanWeights,
                                              ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t) HuffmanWeightCount,
+                                             /**
+                                              * With `weightsInLds`, the weights and their count come from `GS_LdsWeights`
+                                              * instead (the layout of zstdgpu_DecodeHuffmanWeightsToLds), and the two
+                                              * buffers are not read.
+                                              */
+                                             bool weightsInLds,
+                                             ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_LdsWeights,
                                              uint32_t tableId,
                                              uint32_t threadId,
                                              uint32_t threadCnt,
@@ -2901,7 +2950,11 @@ static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, u
                                              ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_RankIndex,
                                              ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_CodeAndSymbol)
 {
-    const uint32_t weightCntMinusOne = HuffmanWeightCount[tableId];
+    uint32_t weightCntMinusOne = 0;
+    if (weightsInLds)
+        weightCntMinusOne = zstdgpu_LdsLoadU32(GS_LdsWeights + kzstdgpu_MaxCount_HuffmanWeights);
+    else
+        weightCntMinusOne = HuffmanWeightCount[tableId];
 
     #include "zstdgpu_lds_decl_base.h"
     ZSTDGPU_PRE_INIT_HUFFMAN_TABLE_LDS(GS_Region, PreInitHuffmanTable)
@@ -2937,7 +2990,7 @@ static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, u
 
     ZSTDGPU_FOR_WORK_ITEMS(i, weightCntMinusOne, threadId, threadCnt)
     {
-        const uint32_t weight = ((HuffmanWeights[tableId * kzstdgpu_HuffmanWeightBytesPerTable + (i >> 1u)] >> ((i & 1u) * 4u)) & 0xfu);
+        const uint32_t weight = zstdgpu_LoadHuffmanWeight(HuffmanWeights, tableId, i, weightsInLds, GS_LdsWeights);
 
         // weights are in range [0;16], so the maximim accumulated value is 0x8000
         const uint32_t weightSumPerWave = WaveActiveSum(weight > 0u ? (1u << (weight - 1u)) : 0u);
@@ -2976,7 +3029,7 @@ static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, u
     ZSTDGPU_FOR_WORK_ITEMS(weightId, weightCnt, threadId, threadCnt)
     {
         // TODO(pamartis): consider if we can avoid re-loading weights from memory (it's only 256 bytes worst case)
-        const uint32_t weight = ((HuffmanWeights[tableId * kzstdgpu_HuffmanWeightBytesPerTable + (weightId >> 1u)] >> ((weightId & 1u) * 4u)) & 0xfu);
+        const uint32_t weight = zstdgpu_LoadHuffmanWeight(HuffmanWeights, tableId, weightId, weightsInLds, GS_LdsWeights);
 
         uint32_t bits = 0u;
         if (weightId < weightCntMinusOne)
@@ -3176,6 +3229,320 @@ static void zstdgpu_ConvertThreadgroupIdToDecompressLiteralsInputs(ZSTDGPU_RO_BU
     hufLitStreamCount = hufLitStreamEnd - hufLitStreamStart;
 }
 
+// Reads `bitcnt` (<= 32) bits at bit position `pos` of the little-endian bytes held as `dwCnt` dwords in LDS at
+// `raw`, the lowest bit first. Bits past the dwords read as zero.
+static uint32_t zstdgpu_LdsReadBits(zstdgpu_lds_const_uintptr_t raw, uint32_t dwCnt, uint32_t pos, uint32_t bitcnt)
+{
+    const uint32_t dw = pos >> 5u;
+    const uint32_t shift = pos & 31u;
+    uint32_t lo = 0u;
+    uint32_t hi = 0u;
+    if (dw < dwCnt)
+        lo = zstdgpu_LdsLoadU32(raw + dw);
+    if (dw + 1u < dwCnt)
+        hi = zstdgpu_LdsLoadU32(raw + dw + 1u);
+    uint32_t bits = lo >> shift;
+    if (0u != shift)
+        bits |= hi << (32u - shift);
+    return 0u != bitcnt ? bits & (~0u >> (32u - bitcnt)) : 0u;
+}
+
+// Reads the `bitcnt` bits of a backward bitstream below the `bitsLeft` bits remaining above `streamStart`, the
+// way zstd reads FSE streams. A corrupt stream short of bits reads only those remaining.
+static uint32_t zstdgpu_LdsReadBitsBackward(zstdgpu_lds_const_uintptr_t raw,
+                                            uint32_t dwCnt,
+                                            uint32_t streamStart,
+                                            ZSTDGPU_PARAM_INOUT(uint32_t) bitsLeft,
+                                            uint32_t bitcnt)
+{
+    const uint32_t readCnt = zstdgpu_MinU32(bitcnt, bitsLeft);
+    bitsLeft -= readCnt;
+    return zstdgpu_LdsReadBits(raw, dwCnt, streamStart + bitsLeft, readCnt);
+}
+
+/**
+ *  Parses an FSE table description (the zstd "FSE_Table_Description") at bit `pos` of the LDS-resident bytes at
+ *  `raw` with the algorithm of zstdgpu_ParseFseHeader, storing the (signed) probabilities of the first symbols, up to
+ *  `symbolCap`, to `outProbs`. Returns the byte-aligned bit position past the description.
+ */
+static uint32_t zstdgpu_ParseFseHeaderFromLds(zstdgpu_lds_const_uintptr_t raw,
+                                              uint32_t dwCnt,
+                                              uint32_t pos,
+                                              zstdgpu_lds_uintptr_t outProbs,
+                                              uint32_t symbolCap,
+                                              uint32_t accuracyLog2Max,
+                                              ZSTDGPU_PARAM_INOUT(uint32_t) outAccuracyLog2,
+                                              ZSTDGPU_PARAM_INOUT(uint32_t) outSymbolCount)
+{
+    uint32_t accuracyLog2 = 5u + zstdgpu_LdsReadBits(raw, dwCnt, pos, 4u);
+    pos += 4u;
+    // Corrupt input. Clamp so the table built from this description stays inside its fixed-size slot.
+    accuracyLog2 = zstdgpu_MinU32(accuracyLog2, accuracyLog2Max);
+
+    int32_t remain = (int32_t)(1u << accuracyLog2);
+    uint32_t symbol = 0;
+
+    ZSTDGPU_LOOP while (remain > 0 && symbol < symbolCap)
+    {
+        const uint32_t bits = zstdgpu_FindFirstBitHiU32(remain + 1u) + 1u;
+        uint32_t val = zstdgpu_LdsReadBits(raw, dwCnt, pos, bits);
+
+        // Values below `threshold` take one bit less (see zstdgpu_ParseFseHeader).
+        const uint32_t lowerMask = (1u << (bits - 1u)) - 1u;
+        const uint32_t threshold = (1u << bits) - 1u - (remain + 1u);
+
+        if ((val & lowerMask) < threshold)
+        {
+            pos += bits - 1u;
+            val = val & lowerMask;
+        }
+        else if (val > lowerMask)
+        {
+            pos += bits;
+            val = val - threshold;
+        }
+        else
+        {
+            pos += bits;
+        }
+
+        // Probability -1 means "less than 1" and counts as 1 towards the total.
+        const int32_t prob = (int32_t)val - 1;
+        remain -= prob < 0 ? -prob : prob;
+
+        zstdgpu_LdsStoreU32(outProbs + symbol, (uint32_t)prob);
+        symbol += 1u;
+
+        // A zero probability is followed by 2-bit repeat counts of further zeros, chained while a count is 3.
+        if (prob == 0)
+        {
+            uint32_t repeat = 0;
+            do
+            {
+                repeat = zstdgpu_LdsReadBits(raw, dwCnt, pos, 2u);
+                pos += 2u;
+                for (uint32_t i = 0; i < repeat && symbol < symbolCap; ++i)
+                {
+                    zstdgpu_LdsStoreU32(outProbs + symbol, 0u);
+                    symbol += 1u;
+                }
+            }
+            while (repeat == 3u);
+        }
+    }
+
+    outAccuracyLog2 = accuracyLog2;
+    outSymbolCount = symbol;
+    return (pos + 7u) & ~7u;
+}
+
+/**
+ *  Builds the decode table of the `symbolCount` probabilities at `probs` serially, with the canonical zstd
+ *  construction (bit-identical to zstdgpu_ShaderEntry_InitFseTable), as zstdgpu_PackFseElem entries at
+ *  `outTable`. `outTable` must hold `1 << accuracyLog2` zeroes, and `symbolNext` provides `symbolCount` dwords of
+ *  scratch.
+ */
+static void zstdgpu_BuildFseTableFromLds(zstdgpu_lds_const_uintptr_t probs,
+                                         uint32_t symbolCount,
+                                         uint32_t accuracyLog2,
+                                         zstdgpu_lds_uintptr_t symbolNext,
+                                         zstdgpu_lds_uintptr_t outTable)
+{
+    const uint32_t tblCount = 1u << accuracyLog2;
+    const uint32_t mask = tblCount - 1u;
+    const uint32_t step = (tblCount >> 1) + (tblCount >> 3) + 3u;
+
+    // Low-probability (-1) symbols take the table top in symbol order; each symbol's next state starts at its count.
+    uint32_t lowCount = 0;
+    for (uint32_t symbol = 0; symbol < symbolCount; ++symbol)
+    {
+        const int32_t prob = (int32_t)zstdgpu_LdsLoadU32(probs + symbol);
+        uint32_t next = prob > 0 ? (uint32_t)prob : 0u;
+        if (prob == -1)
+        {
+            if (lowCount < tblCount)
+            {
+                zstdgpu_LdsStoreU32(outTable + (tblCount - 1u - lowCount), symbol);
+                lowCount += 1u;
+            }
+            next = 1u;
+        }
+        zstdgpu_LdsStoreU32(symbolNext + symbol, next);
+    }
+
+    // Spread the positive-probability symbols over the positions below them with the zstd step walk.
+    const uint32_t positionCount = tblCount - lowCount;
+    uint32_t position = 0;
+    uint32_t placed = 0;
+    for (uint32_t symbol = 0; symbol < symbolCount; ++symbol)
+    {
+        const int32_t prob = (int32_t)zstdgpu_LdsLoadU32(probs + symbol);
+        for (int32_t i = 0; i < prob && placed < positionCount; ++i)
+        {
+            zstdgpu_LdsStoreU32(outTable + position, symbol);
+            placed += 1u;
+            do
+            {
+                position = (position + step) & mask;
+            }
+            while (position >= positionCount);
+        }
+    }
+
+    // Each position's state follows from its symbol's next state. The clamps only matter for corrupt
+    // distributions, and keep every state inside the table.
+    for (uint32_t u = 0; u < tblCount; ++u)
+    {
+        const uint32_t symbol = zstdgpu_LdsLoadU32(outTable + u) & 0xffu;
+        const uint32_t nextState = zstdgpu_MaxU32(zstdgpu_LdsLoadU32(symbolNext + symbol), 1u);
+        zstdgpu_LdsStoreU32(symbolNext + symbol, nextState + 1u);
+        const uint32_t nextStateLog2 = zstdgpu_FindFirstBitHiU32(nextState);
+        const uint32_t bitcnt = accuracyLog2 > nextStateLog2 ? accuracyLog2 - nextStateLog2 : 0u;
+        zstdgpu_LdsStoreU32(outTable + u, zstdgpu_PackFseElem(symbol, bitcnt, ((nextState << bitcnt) - tblCount) & mask));
+    }
+}
+
+// Dwords that cover an FSE-compressed Huffman weight description (at most 127 bytes) at any byte alignment.
+static const uint32_t kzstdgpu_HuffmanWeightsRawDwCount = (3u + 127u + 3u) / 4u;
+
+// LDS partitioning macro list for decoding Huffman weights in the literal kernel. `WeightCount` must follow
+// `Weights` (see zstdgpu_PreInitHuffmanTableToLds).
+#define ZSTDGPU_DECODE_HUFFMAN_WEIGHTS_LDS(base, size)                                  \
+    ZSTDGPU_LDS_SIZE(size)                                                              \
+    ZSTDGPU_LDS_BASE(base)                                                              \
+    ZSTDGPU_LDS_REGION(Weights         , kzstdgpu_MaxCount_HuffmanWeights)              \
+    ZSTDGPU_LDS_REGION(WeightCount     , 1)                                             \
+    ZSTDGPU_LDS_REGION(Raw             , kzstdgpu_HuffmanWeightsRawDwCount)             \
+    ZSTDGPU_LDS_REGION(Probs           , kzstdgpu_FseProbStride_HufW)                   \
+    ZSTDGPU_LDS_REGION(SymbolNext      , kzstdgpu_FseProbStride_HufW)                   \
+    ZSTDGPU_LDS_REGION(FseTable        , kzstdgpu_FseElemMaxCount_HufW)
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_DECODE_HUFFMAN_WEIGHTS_LDS(0, DecodeHuffmanWeights);
+#include "zstdgpu_lds_decl_undef.h"
+
+/**
+ *  Decodes the Huffman weights of one table into LDS at `GS_Region`: one weight per dword, followed by their
+ *  count, matching what zstdgpu_ShaderEntry_DecompressHuffmanWeights / zstdgpu_ShaderEntry_DecodeHuffmanWeights
+ *  write to memory. `ref` is the table's HufRefs entry in the `hufWeightsInKernel` form of
+ *  zstdgpu_ShaderEntry_ParseCompressedBlocks: the bytes after the header byte, and the header byte as the size.
+ *
+ *  Directly stored weights are unpacked by the whole group. FSE-compressed ones are inherently serial: the group
+ *  stages the description in LDS, then one lane parses it, builds the table and decodes the weights, as
+ *  zstdgpu_ShaderEntry_DecompressHuffmanWeights does. Ends with a group barrier.
+ */
+static void zstdgpu_DecodeHuffmanWeightsToLds(ZSTDGPU_RO_RAW_BUFFER(uint32_t) CompressedData,
+                                              zstdgpu_OffsetAndSize ref,
+                                              uint32_t threadId,
+                                              uint32_t tgSize,
+                                              ZSTDGPU_PARAM_LDS_INOUT(uint32_t) GS_Region)
+{
+    #ifndef __hlsl_dx_compiler
+    // The CPU expansion of ZSTDGPU_FOR_WORK_ITEMS is single-threaded and ignores tgSize.
+    ZSTDGPU_UNUSED(tgSize);
+    #endif
+    #include "zstdgpu_lds_decl_base.h"
+    ZSTDGPU_DECODE_HUFFMAN_WEIGHTS_LDS(GS_Region, DecodeHuffmanWeights)
+    #include "zstdgpu_lds_decl_undef.h"
+
+    const uint32_t header = ref.size;
+    const bool isDirect = header >= 128u;
+
+    // Direct: `header - 127` 4-bit weights, the even ones in the high nibbles.
+    const uint32_t directCount = isDirect ? header - 127u : 0u;
+    ZSTDGPU_FOR_WORK_ITEMS(i, directCount, threadId, tgSize)
+    {
+        const uint32_t byteOffs = ref.offs + (i >> 1u);
+        const uint32_t byte = (zstdgpu_ByteOffsetLoadU32(CompressedData, byteOffs & ~3u) >> ((byteOffs & 3u) << 3u)) & 0xffu;
+        zstdgpu_LdsStoreU32(GS_Weights + i, 0u != (i & 1u) ? (byte & 0xfu) : (byte >> 4u));
+    }
+
+    // FSE: stage the `header` bytes of the description in LDS and clear the table.
+    const uint32_t rawStart = ref.offs & ~3u;
+    const uint32_t rawDwCnt = isDirect ? 0u : (ref.offs - rawStart + header + 3u) >> 2u;
+    const uint32_t tableClearCnt = isDirect ? 0u : kzstdgpu_FseElemMaxCount_HufW;
+    ZSTDGPU_FOR_WORK_ITEMS(i, rawDwCnt, threadId, tgSize)
+    {
+        zstdgpu_LdsStoreU32(GS_Raw + i, zstdgpu_ByteOffsetLoadU32(CompressedData, rawStart + (i << 2u)));
+    }
+    ZSTDGPU_FOR_WORK_ITEMS(i, tableClearCnt, threadId, tgSize)
+    {
+        zstdgpu_LdsStoreU32(GS_FseTable + i, 0u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    ZSTDGPU_BRANCH if (0u == threadId)
+    {
+        uint32_t weightCount = directCount;
+        if (!isDirect)
+        {
+            const uint32_t descStart = (ref.offs - rawStart) << 3u;
+            const uint32_t descEnd = descStart + (header << 3u);
+
+            uint32_t accuracyLog2 = 0;
+            uint32_t symbolCount = 0;
+            const uint32_t streamStart = zstdgpu_ParseFseHeaderFromLds(GS_Raw, rawDwCnt, descStart, GS_Probs,
+                                                                       kzstdgpu_FseProbStride_HufW,
+                                                                       kzstdgpu_FseProbMaxAccuracy_HufW,
+                                                                       accuracyLog2, symbolCount);
+            zstdgpu_BuildFseTableFromLds(GS_Probs, symbolCount, accuracyLog2, GS_SymbolNext, GS_FseTable);
+
+            // The stream is read backwards from below the highest set bit of its last byte.
+            uint32_t bitsLeft = 0;
+            if (descEnd > streamStart)
+            {
+                const uint32_t lastByte = zstdgpu_LdsReadBits(GS_Raw, rawDwCnt, descEnd - 8u, 8u);
+                if (0u != lastByte)
+                {
+                    const uint32_t streamEnd = descEnd - 8u + zstdgpu_FindFirstBitHiU32(lastByte);
+                    bitsLeft = streamEnd > streamStart ? streamEnd - streamStart : 0u;
+                }
+            }
+
+            const uint32_t stateMask = (1u << accuracyLog2) - 1u;
+            uint32_t state0 = zstdgpu_LdsReadBitsBackward(GS_Raw, rawDwCnt, streamStart, bitsLeft, accuracyLog2);
+            uint32_t state1 = zstdgpu_LdsReadBitsBackward(GS_Raw, rawDwCnt, streamStart, bitsLeft, accuracyLog2);
+
+            // The two interleaved states of zstdgpu_ShaderEntry_DecompressHuffmanWeights: when a state can't be
+            // advanced, the other state's symbol is the last weight. A corrupt stream stops at the weight limit.
+            uint32_t weightIndex = 0;
+            #define ZSTDGPU_STORE_HUF_WEIGHT(weight)                                                \
+            {                                                                                       \
+                if (weightIndex < kzstdgpu_MaxCount_HuffmanWeights)                                 \
+                    zstdgpu_LdsStoreU32(GS_Weights + weightIndex, (weight) & 0xfu);                 \
+                weightIndex++;                                                                      \
+            }
+            ZSTDGPU_LOOP while (weightIndex < kzstdgpu_MaxCount_HuffmanWeights)
+            {
+                const uint32_t fseElem0 = zstdgpu_LdsLoadU32(GS_FseTable + (state0 & stateMask));
+                ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(fseElem0));
+                const uint32_t bits0 = zstdgpu_FseElem_Bitcnt(fseElem0);
+                if (bits0 > bitsLeft)
+                {
+                    ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(zstdgpu_LdsLoadU32(GS_FseTable + (state1 & stateMask))));
+                    break;
+                }
+                state0 = zstdgpu_FseElem_NState(fseElem0) + zstdgpu_LdsReadBitsBackward(GS_Raw, rawDwCnt, streamStart, bitsLeft, bits0);
+
+                const uint32_t fseElem1 = zstdgpu_LdsLoadU32(GS_FseTable + (state1 & stateMask));
+                ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(fseElem1));
+                const uint32_t bits1 = zstdgpu_FseElem_Bitcnt(fseElem1);
+                if (bits1 > bitsLeft)
+                {
+                    ZSTDGPU_STORE_HUF_WEIGHT(zstdgpu_FseElem_Symbol(zstdgpu_LdsLoadU32(GS_FseTable + (state0 & stateMask))));
+                    break;
+                }
+                state1 = zstdgpu_FseElem_NState(fseElem1) + zstdgpu_LdsReadBitsBackward(GS_Raw, rawDwCnt, streamStart, bitsLeft, bits1);
+            }
+            #undef ZSTDGPU_STORE_HUF_WEIGHT
+            // The last weight is implied, so a table has at most 255 explicit ones.
+            weightCount = zstdgpu_MinU32(weightIndex, kzstdgpu_MaxCount_HuffmanWeights - 1u);
+        }
+        zstdgpu_LdsStoreU32(GS_WeightCount, weightCount);
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
 // LDS partitioning macro lists for combined Huffman Table Initialisation + Literal Decompression
 #define ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(base, size)          \
     ZSTDGPU_LDS_SIZE(size)                                                          \
@@ -3189,7 +3556,12 @@ static void zstdgpu_ConvertThreadgroupIdToDecompressLiteralsInputs(ZSTDGPU_RO_BU
 ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDecompressLiterals);
 #include "zstdgpu_lds_decl_undef.h"
 
-static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize)
+/**
+ *  With `weightsInKernel`, each group decodes its table's Huffman weights into LDS from the HufRefs entry (see
+ *  zstdgpu_DecodeHuffmanWeightsToLds) instead of reading those that [Decompress Huffman Weights] and
+ *  [Decode Huffman Weights] left in memory. Callers pass a compile-time constant.
+ */
+static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals_Impl(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize, bool weightsInKernel)
 {
     uint32_t htIndex = 0;
     uint32_t htGroupStart = 0;
@@ -3217,11 +3589,19 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
     ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDecompressLiterals);
     #include "zstdgpu_lds_decl_undef.h"
 
+    // The weights live in the Huffman table region, which is first written when the table is expanded below.
+    if (weightsInKernel)
+    {
+        zstdgpu_DecodeHuffmanWeightsToLds(srt.inCompressedData, srt.inHufRefs[htIndex], threadId, tgSize, GS_HuffmanTable);
+    }
+
     uint32_t bitsMax = 0;
     uint32_t codeTableSize = 0;
     zstdgpu_PreInitHuffmanTableToLds(
         srt.inDecompressedHuffmanWeights,
         srt.inDecompressedHuffmanWeightCount,
+        weightsInKernel,
+        GS_HuffmanTable,
         htIndex,
         threadId,
         tgSize,
@@ -3277,6 +3657,11 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_
         bitsMax,
         tgSize
     );
+}
+
+static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize)
+{
+    zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals_Impl(srt, groupId, threadId, tgSize, false);
 }
 
 static inline void zstdgpu_SampleHuffmanSymbolAndBitcnt(ZSTDGPU_PARAM_INOUT(uint32_t) symbol,

@@ -21,7 +21,8 @@
 
 #ifdef __hlsl_dx_compiler
 
-ZSTDGPU_RO_BUFFER(uint32_t) ZstdInDispatchArgs  : register(t0);
+ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize)    ZstdInHufRefs       : register(t0);
+ZSTDGPU_RO_BUFFER(uint32_t)                 ZstdInDispatchArgs  : register(t1);
 
 typedef struct zstdgpu_InitHuffmanTableAndDecompressLiterals_Consts
 {
@@ -32,7 +33,7 @@ typedef struct zstdgpu_InitHuffmanTableAndDecompressLiterals_Consts
 
 ConstantBuffer<zstdgpu_InitHuffmanTableAndDecompressLiterals_Consts> ZstdConstants_InitHuffmanTableAndDecompressLiterals : register(b0);
 
-#define ZSTDGPU_SRT_RS_InitHuffmanTableAndDecompressLiterals ZSTDGPU_SRT_RS_BIND_GROUP_LiteralStreams ", " ZSTDGPU_SRT_RS_BIND_GROUP_LiteralDwords ", " ZSTDGPU_SRT_RS_BIND_GROUP_HuffmanWeights ", SRV(t0)" ", RootConstants(b0, num32BitConstants=3)"
+#define ZSTDGPU_SRT_RS_InitHuffmanTableAndDecompressLiterals ZSTDGPU_SRT_RS_BIND_GROUP_LiteralStreams ", " ZSTDGPU_SRT_RS_BIND_GROUP_LiteralDwords ", " ZSTDGPU_SRT_RS_BIND_GROUP_HuffmanWeights ", SRV(t0)" ", SRV(t1)" ", RootConstants(b0, num32BitConstants=3)"
 
 static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT) srt)
 {
@@ -40,6 +41,7 @@ static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDeco
     zstdgpu_Srt_FillBindGroup_LiteralDwords(srt);
     zstdgpu_Srt_FillBindGroup_HuffmanWeights(srt);
 
+    srt.inHufRefs       = ZstdInHufRefs;
     srt.inDispatchArgs  = ZstdInDispatchArgs;
     srt.tgOffset        = ZstdConstants_InitHuffmanTableAndDecompressLiterals.tgOffset;
     srt.workItemCount   = ZstdConstants_InitHuffmanTableAndDecompressLiterals.workItemCount;
@@ -64,6 +66,7 @@ static void zstdgpu_Srt_Fill(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT &
     zstdgpu_Srt_FillBindGroup_LiteralDwords(srt, cpuRes);
     zstdgpu_Srt_FillBindGroup_HuffmanWeights(srt, cpuRes);
 
+    srt.inHufRefs       = cpuRes.HufRefs;
     srt.inDispatchArgs  = cpuRes.DispatchArgs;
     srt.tgOffset        = tgOffset;
     srt.workItemCount   = workItemCount;

@@ -97,7 +97,7 @@ enum
  */
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ParseFrames              = 1;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_Memset                   = 2;
-static const uint32_t kzstdgpu_SrtConstsRootSlot_InitHuffmanTableAndDecompressLiterals = 4;
+static const uint32_t kzstdgpu_SrtConstsRootSlot_InitHuffmanTableAndDecompressLiterals = 5;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_PrefixSum                = 3;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_PropagateFseIndex        = 3;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ComputePrefixSum         = 6;
@@ -898,8 +898,9 @@ static void zstdgpu_Bind_InitHuffmanTableAndDecompressLiterals_Stage2(ID3D12Grap
     cmdList->SetComputeRootDescriptorTable(0 /* LiteralStreams */, srts.stage2.LiteralStreams);
     cmdList->SetComputeRootDescriptorTable(1 /* LiteralDwords */, srts.stage2.LiteralDwords);
     cmdList->SetComputeRootDescriptorTable(2 /* HuffmanWeights */, srts.stage2.HuffmanWeights);
-    cmdList->SetComputeRootShaderResourceView(3 /* DispatchArgs */, b.DispatchArgs->GetGPUVirtualAddress());
-    cmdList->SetComputeRoot32BitConstant(4 /* Consts */, streamsPerGroup, 2 /* streamsPerGroup */);
+    cmdList->SetComputeRootShaderResourceView(3 /* HufRefs */, b.HufRefs->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(4 /* DispatchArgs */, b.DispatchArgs->GetGPUVirtualAddress());
+    cmdList->SetComputeRoot32BitConstant(5 /* Consts */, streamsPerGroup, 2 /* streamsPerGroup */);
 }
 
 static void zstdgpu_Bind_ComputePrefixSum(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t literalsPerGroup)
@@ -1107,7 +1108,7 @@ static void zstdgpu_Bind_InitResources_Stage1(ID3D12GraphicsCommandList *cmdList
     cmdList->SetComputeRoot32BitConstant(2 /* Consts */, initResourcesStage, 0 /* initResourcesStage */);
 }
 
-static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t compressedBufferSizeInBytes, uint32_t frameCount)
+static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t compressedBufferSizeInBytes, uint32_t frameCount, uint32_t hufWeightsInKernel)
 {
     d3d12aid_ComputeRsPs_Set(&srts.ParseCompressedBlocks, cmdList);
     cmdList->SetDescriptorHeaps(1, &srts.heap);
@@ -1119,6 +1120,7 @@ static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList 
     cmdList->SetComputeRootShaderResourceView(5 /* DispatchArgs */, b.DispatchArgs->GetGPUVirtualAddress());
     cmdList->SetComputeRoot32BitConstant(6 /* Consts */, compressedBufferSizeInBytes, 2 /* compressedBufferSizeInBytes */);
     cmdList->SetComputeRoot32BitConstant(6 /* Consts */, frameCount, 3 /* frameCount */);
+    cmdList->SetComputeRoot32BitConstant(6 /* Consts */, hufWeightsInKernel, 4 /* hufWeightsInKernel */);
 }
 
 #endif /* ZSTDGPU_SRT_GENERATED_BIND_H */

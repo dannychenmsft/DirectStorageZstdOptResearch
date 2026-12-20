@@ -4578,6 +4578,10 @@ static void zstdgpu_ShaderEntry_WriteFrameResume(ZSTDGPU_PARAM_INOUT(zstdgpu_Wri
     srt.inoutPartialDecodeState[kzstdgpu_ResumeRecord_DefMLen]     = defMLen;
 }
 
+#ifdef __hlsl_dx_compiler
+#include "zstdgpu_execute_sequences.h"
+#else
+// Keep the CPU reference executor independent of the GPU wavefront implementation.
 struct zstdgpu_Sequence
 {
     uint32_t mlen;
@@ -4998,6 +5002,8 @@ static void zstdgpu_ShaderEntry_ExecuteSequences(ZSTDGPU_PARAM_INOUT(zstdgpu_Exe
 
     }
 }
+
+#endif // __hlsl_dx_compiler
 
 #ifdef _MSC_VER
     __pragma(warning(pop))

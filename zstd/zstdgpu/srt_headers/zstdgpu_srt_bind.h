@@ -110,7 +110,7 @@ static const uint32_t kzstdgpu_SrtConstsRootSlot_FinaliseSequenceOffsets  = 11;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_InitFseTable             = 5;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ComputeDestBlockOffsets  = 6;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_WriteFrameResume         = 16;
-static const uint32_t kzstdgpu_SrtConstsRootSlot_ExecuteSequences         = 10;
+static const uint32_t kzstdgpu_SrtConstsRootSlot_ExecuteSequences         = 13;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_MemsetMemcpy             = 8;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_InitResources            = 2;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ParseCompressedBlocks    = 6;
@@ -1078,15 +1078,18 @@ static void zstdgpu_Bind_ExecuteSequences_Stage2(ID3D12GraphicsCommandList *cmdL
     cmdList->SetDescriptorHeaps(1, &srts.heap);
     cmdList->SetComputeRootDescriptorTable(0 /* LiteralBytes */, srts.stage2.LiteralBytes);
     cmdList->SetComputeRootDescriptorTable(1 /* FrameOutput */, srts.stage2.FrameOutput);
-    cmdList->SetComputeRootShaderResourceView(2 /* Counters */, b.Counters->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(3 /* PerFrameBlockCountCMP */, b.PerFrameBlockCountCMP->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(4 /* BlockSizePrefix */, b.BlockSizePrefix->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(5 /* BlockDestOffs */, b.BlockDestOffs->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(6 /* DecompressedLiterals */, b.DecompressedLiterals->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(7 /* GlobalBlockIndexPerCmpBlock */, b.GlobalBlockIndexPerCmpBlock->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(8 /* PerSeqStreamSeqStart */, b.PerSeqStreamSeqStart->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(9 /* CompressedBlocks */, b.CompressedBlocks->GetGPUVirtualAddress());
-    cmdList->SetComputeRoot32BitConstant(10 /* Consts */, ArenaTopDwords, 0 /* ArenaTopDwords */);
+    cmdList->SetComputeRootShaderResourceView(2 /* CompressedData */, b.CompressedData->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(3 /* DecompressedLiterals */, b.DecompressedLiterals->GetGPUVirtualAddress());
+    cmdList->SetComputeRootUnorderedAccessView(4 /* UnCompressedFramesData */, b.UnCompressedFramesData->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(5 /* Counters */, b.Counters->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(6 /* PerFrameBlockCountCMP */, b.PerFrameBlockCountCMP->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(7 /* BlockSizePrefix */, b.BlockSizePrefix->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(8 /* BlockDestOffs */, b.BlockDestOffs->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(9 /* DecompressedLiterals */, b.DecompressedLiterals->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(10 /* GlobalBlockIndexPerCmpBlock */, b.GlobalBlockIndexPerCmpBlock->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(11 /* PerSeqStreamSeqStart */, b.PerSeqStreamSeqStart->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(12 /* CompressedBlocks */, b.CompressedBlocks->GetGPUVirtualAddress());
+    cmdList->SetComputeRoot32BitConstant(13 /* Consts */, ArenaTopDwords, 0 /* ArenaTopDwords */);
 }
 
 static void zstdgpu_Bind_InitResources_Stage0(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t initResourcesStage)

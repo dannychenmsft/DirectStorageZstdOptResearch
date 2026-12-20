@@ -20,14 +20,17 @@
 
 #ifdef __hlsl_dx_compiler
 
-ZSTDGPU_RO_BUFFER(zstdgpu_Counters)             ZstdInCounters                      : register(t0);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInPerFrameBlockCountCMP         : register(t1);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInBlockSizePrefix               : register(t2);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInBlockDestOffs                 : register(t3);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInDecompressedLiterals_Seqs     : register(t4);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInGlobalBlockIndexPerCmpBlock   : register(t5);
-ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInPerSeqStreamSeqStart          : register(t6);
-ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData)  ZstdInCompressedBlocks              : register(t7);
+ZSTDGPU_RO_RAW_BUFFER(uint32_t)                 ZstdInCompressedData_Exec               : register(t0);
+ZSTDGPU_RO_RAW_BUFFER(uint32_t)                 ZstdInDecompressedLiterals_Exec         : register(t1);
+ZSTDGPU_RW_RAW_BUFFER(uint32_t)                 ZstdInOutUnCompressedFramesData_Exec    : register(u0);
+ZSTDGPU_RO_BUFFER(zstdgpu_Counters)             ZstdInCounters                          : register(t2);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInPerFrameBlockCountCMP             : register(t3);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInBlockSizePrefix                   : register(t4);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInBlockDestOffs                     : register(t5);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInDecompressedLiterals_Seqs         : register(t6);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInGlobalBlockIndexPerCmpBlock       : register(t7);
+ZSTDGPU_RO_BUFFER(uint32_t)                     ZstdInPerSeqStreamSeqStart              : register(t8);
+ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData)  ZstdInCompressedBlocks                  : register(t9);
 
 typedef struct zstdgpu_ExecuteSequences_Consts
 {
@@ -36,22 +39,25 @@ typedef struct zstdgpu_ExecuteSequences_Consts
 
 ConstantBuffer<zstdgpu_ExecuteSequences_Consts> ZstdConstants_ExecuteSequences : register(b0);
 
-#define ZSTDGPU_SRT_RS_ExecuteSequences ZSTDGPU_SRT_RS_BIND_GROUP_LiteralBytes ", " ZSTDGPU_SRT_RS_BIND_GROUP_FrameOutput ", SRV(t0)" ", SRV(t1)" ", SRV(t2)" ", SRV(t3)" ", SRV(t4)" ", SRV(t5)" ", SRV(t6)" ", SRV(t7)" ", RootConstants(b0, num32BitConstants=1)"
+#define ZSTDGPU_SRT_RS_ExecuteSequences ZSTDGPU_SRT_RS_BIND_GROUP_LiteralBytes ", " ZSTDGPU_SRT_RS_BIND_GROUP_FrameOutput ", SRV(t0)" ", SRV(t1)" ", UAV(u0)" ", SRV(t2)" ", SRV(t3)" ", SRV(t4)" ", SRV(t5)" ", SRV(t6)" ", SRV(t7)" ", SRV(t8)" ", SRV(t9)" ", RootConstants(b0, num32BitConstants=1)"
 
 static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_ExecuteSequences_SRT) srt)
 {
     zstdgpu_Srt_FillBindGroup_LiteralBytes(srt);
     zstdgpu_Srt_FillBindGroup_FrameOutput(srt);
 
-    srt.inCounters                      = ZstdInCounters;
-    srt.inPerFrameBlockCountCMP         = ZstdInPerFrameBlockCountCMP;
-    srt.inBlockSizePrefix               = ZstdInBlockSizePrefix;
-    srt.inBlockDestOffs                 = ZstdInBlockDestOffs;
-    srt.inDecompressedLiterals_Seqs     = ZstdInDecompressedLiterals_Seqs;
-    srt.inGlobalBlockIndexPerCmpBlock   = ZstdInGlobalBlockIndexPerCmpBlock;
-    srt.inPerSeqStreamSeqStart          = ZstdInPerSeqStreamSeqStart;
-    srt.inCompressedBlocks              = ZstdInCompressedBlocks;
-    srt.ArenaTopDwords                  = ZstdConstants_ExecuteSequences.ArenaTopDwords;
+    srt.inCompressedData_Exec               = ZstdInCompressedData_Exec;
+    srt.inDecompressedLiterals_Exec         = ZstdInDecompressedLiterals_Exec;
+    srt.inoutUnCompressedFramesData_Exec    = ZstdInOutUnCompressedFramesData_Exec;
+    srt.inCounters                          = ZstdInCounters;
+    srt.inPerFrameBlockCountCMP             = ZstdInPerFrameBlockCountCMP;
+    srt.inBlockSizePrefix                   = ZstdInBlockSizePrefix;
+    srt.inBlockDestOffs                     = ZstdInBlockDestOffs;
+    srt.inDecompressedLiterals_Seqs         = ZstdInDecompressedLiterals_Seqs;
+    srt.inGlobalBlockIndexPerCmpBlock       = ZstdInGlobalBlockIndexPerCmpBlock;
+    srt.inPerSeqStreamSeqStart              = ZstdInPerSeqStreamSeqStart;
+    srt.inCompressedBlocks                  = ZstdInCompressedBlocks;
+    srt.ArenaTopDwords                      = ZstdConstants_ExecuteSequences.ArenaTopDwords;
 }
 
 #else
@@ -62,15 +68,18 @@ static void zstdgpu_Srt_Fill(zstdgpu_ExecuteSequences_SRT &srt, const zstdgpu_Re
     zstdgpu_Srt_FillBindGroup_LiteralBytes(srt, cpuRes);
     zstdgpu_Srt_FillBindGroup_FrameOutput(srt, cpuRes);
 
-    srt.inCounters                      = cpuRes.Counters;
-    srt.inPerFrameBlockCountCMP         = cpuRes.PerFrameBlockCountCMP;
-    srt.inBlockSizePrefix               = cpuRes.BlockSizePrefix;
-    srt.inBlockDestOffs                 = cpuRes.BlockDestOffs;
-    srt.inDecompressedLiterals_Seqs     = (uint32_t *)cpuRes.DecompressedLiterals;
-    srt.inGlobalBlockIndexPerCmpBlock   = cpuRes.GlobalBlockIndexPerCmpBlock;
-    srt.inPerSeqStreamSeqStart          = cpuRes.PerSeqStreamSeqStart;
-    srt.inCompressedBlocks              = cpuRes.CompressedBlocks;
-    srt.ArenaTopDwords                  = ArenaTopDwords;
+    srt.inCompressedData_Exec               = (uint32_t *)cpuRes.CompressedData;
+    srt.inDecompressedLiterals_Exec         = (uint32_t *)cpuRes.DecompressedLiterals;
+    srt.inoutUnCompressedFramesData_Exec    = (uint32_t *)cpuRes.UnCompressedFramesData;
+    srt.inCounters                          = cpuRes.Counters;
+    srt.inPerFrameBlockCountCMP             = cpuRes.PerFrameBlockCountCMP;
+    srt.inBlockSizePrefix                   = cpuRes.BlockSizePrefix;
+    srt.inBlockDestOffs                     = cpuRes.BlockDestOffs;
+    srt.inDecompressedLiterals_Seqs         = (uint32_t *)cpuRes.DecompressedLiterals;
+    srt.inGlobalBlockIndexPerCmpBlock       = cpuRes.GlobalBlockIndexPerCmpBlock;
+    srt.inPerSeqStreamSeqStart              = cpuRes.PerSeqStreamSeqStart;
+    srt.inCompressedBlocks                  = cpuRes.CompressedBlocks;
+    srt.ArenaTopDwords                      = ArenaTopDwords;
 }
 
 #endif

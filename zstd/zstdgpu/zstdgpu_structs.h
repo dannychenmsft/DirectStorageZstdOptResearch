@@ -167,6 +167,14 @@
 #   endif
 #endif
 
+#ifndef ZSTDGPU_RW_RAW_BUFFER
+#   ifdef __hlsl_dx_compiler
+#       define ZSTDGPU_RW_RAW_BUFFER(type) RWByteAddressBuffer
+#   else
+#       define ZSTDGPU_RW_RAW_BUFFER(type) type *
+#   endif
+#endif
+
 #ifndef ZSTDGPU_PARAM_IN
 #   ifdef __hlsl_dx_compiler
 #       define ZSTDGPU_PARAM_IN(type) in type
@@ -223,6 +231,14 @@
 #      define ZSTDGPU_LOOP [loop]
 #   else
 #      define ZSTDGPU_LOOP
+#   endif
+#endif
+
+#ifndef ZSTDGPU_UNROLL
+#   ifdef __hlsl_dx_compiler
+#      define ZSTDGPU_UNROLL [unroll]
+#   else
+#      define ZSTDGPU_UNROLL
 #   endif
 #endif
 

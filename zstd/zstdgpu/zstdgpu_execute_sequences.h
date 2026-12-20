@@ -7,10 +7,24 @@
 #define ZSTDGPU_EXECUTE_SEQUENCES_H
 
 // One wave owns a frame; only the chunk's output starts need LDS for dependency lookup.
+#ifndef ZSTDGPU_EXECUTE_SEQUENCES_SLOTS
+#   define ZSTDGPU_EXECUTE_SEQUENCES_SLOTS 4u
+#endif
 static const uint32_t kzstdgpu_ExecuteSequences_ChunkSize = 128u;
 static const uint32_t kzstdgpu_ExecuteSequences_LdsSize = kzstdgpu_ExecuteSequences_ChunkSize;
-static const uint32_t kzstdgpu_ExecuteSequences_MaxSlots = 4u;
+static const uint32_t kzstdgpu_ExecuteSequences_MaxSlots = ZSTDGPU_EXECUTE_SEQUENCES_SLOTS;
 static const uint32_t kzstdgpu_ExecuteSequences_CoopMinLen = 128u;
+
+// Only the frame's wave reads its output. With ZSTDGPU_EXECUTE_SEQUENCES_WAVE_ORDERED, cross-lane reads instead rely
+// on that wave's memory operations completing in program order, as the original executor's match copy does, which
+// avoids a fence per retirement round on drivers where UAV fences are expensive.
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_WAVE_ORDERED
+#   define zstdgpu_ExecuteSequences_OutputBarrier()
+#   define zstdgpu_ExecuteSequences_OutputLdsBarrier() GroupMemoryBarrier()
+#else
+#   define zstdgpu_ExecuteSequences_OutputBarrier() DeviceMemoryBarrier()
+#   define zstdgpu_ExecuteSequences_OutputLdsBarrier() AllMemoryBarrier()
+#endif
 
 static uint32_t zstdgpu_ExecuteSequences_LoadWord(ByteAddressBuffer src, uint32_t pos, uint32_t count = 4u)
 {
@@ -114,11 +128,10 @@ ZSTDGPU_EXECUTE_SEQUENCES_COPY(ByteAddressBuffer)
 ZSTDGPU_EXECUTE_SEQUENCES_COPY(RWByteAddressBuffer)
 #undef ZSTDGPU_EXECUTE_SEQUENCES_COPY
 
-static void zstdgpu_ExecuteSequences_Fill(RWByteAddressBuffer dst, uint32_t dstOfs, uint32_t count, uint32_t symbol)
+static void zstdgpu_ExecuteSequences_FillWord(RWByteAddressBuffer dst, uint32_t dstOfs, uint32_t count, uint32_t value)
 {
     if (count == 0u)
         return;
-    const uint32_t value = symbol * 0x01010101u;
     const uint32_t end = dstOfs + count;
     uint32_t p = dstOfs;
     const uint32_t head = p & 3u;
@@ -136,6 +149,24 @@ static void zstdgpu_ExecuteSequences_Fill(RWByteAddressBuffer dst, uint32_t dstO
     ZSTDGPU_LOOP for (; p + 4u <= end; p += 4u) dst.Store(p, value);
     if (p < end)
         zstdgpu_ExecuteSequences_StoreMasked(dst, p, value, zstdgpu_ExecuteSequences_ByteMask(0u, end - p));
+}
+
+static void zstdgpu_ExecuteSequences_Fill(RWByteAddressBuffer dst, uint32_t dstOfs, uint32_t count, uint32_t symbol)
+{
+    zstdgpu_ExecuteSequences_FillWord(dst, dstOfs, count, symbol * 0x01010101u);
+}
+
+static void zstdgpu_ExecuteSequences_EmitPattern(
+    RWByteAddressBuffer dst, uint32_t matchDst, uint32_t matchSrc, uint32_t offset, uint32_t begin, uint32_t count)
+{
+    // Two- and four-byte periods repeat identically in every aligned output word.
+    uint32_t value = zstdgpu_ExecuteSequences_LoadWord(dst, matchSrc, offset);
+    if (offset == 2u)
+        value = (value & 65535u) * 65537u;
+    const uint32_t shift = (matchDst & 3u) * 8u;
+    if (shift != 0u)
+        value = (value << shift) | (value >> (32u - shift));
+    zstdgpu_ExecuteSequences_FillWord(dst, matchDst + begin, count, value);
 }
 
 static void zstdgpu_ExecuteSequences_Tile(
@@ -175,6 +206,8 @@ static void zstdgpu_ExecuteSequences_EmitMatch(
             matchDst,
             length,
             zstdgpu_ExecuteSequences_LoadWord(dst, matchSrc, 1u) & 255u);
+    else if (offset == 2u || offset == 4u)
+        zstdgpu_ExecuteSequences_EmitPattern(dst, matchDst, matchSrc, offset, 0u, length);
     else
         zstdgpu_ExecuteSequences_Tile(dst, matchDst, matchSrc, offset, 0u, length);
 }
@@ -213,6 +246,19 @@ static uint32_t zstdgpu_ExecuteSequences_FirstBit(uint32_t4 mask)
     if (mask.z != 0u)
         return 64u + zstdgpu_FindFirstBitLoU32(mask.z);
     return 96u + zstdgpu_FindFirstBitLoU32(mask.w);
+}
+
+static uint32_t2 zstdgpu_ExecuteSequences_Stripe(uint32_t dstOfs, uint32_t length, uint32_t lane, uint32_t width)
+{
+    // Word-aligned interior boundaries avoid atomic stores between cooperating lanes.
+    const uint32_t head = dstOfs & 3u;
+    const uint32_t words = (length + head + 3u) / 4u;
+    const uint32_t stripe = ((words + width - 1u) / width) * 4u;
+    const uint32_t lo = lane * stripe;
+    const uint32_t hi = lo + stripe;
+    const uint32_t begin = lo > head ? zstdgpu_MinU32(lo - head, length) : 0u;
+    const uint32_t end = hi > head ? zstdgpu_MinU32(hi - head, length) : 0u;
+    return uint32_t2(begin, end - begin);
 }
 
 static void zstdgpu_ExecuteSequences_Lit(
@@ -283,7 +329,7 @@ static void zstdgpu_ExecuteSequences_Lit(
                 litOfs += WaveActiveSum(ll);
             }
         }
-        AllMemoryBarrier();
+        zstdgpu_ExecuteSequences_OutputLdsBarrier();
 
         ZSTDGPU_UNROLL for (uint32_t s = 0u; s < kzstdgpu_ExecuteSequences_MaxSlots; ++s)
         {
@@ -366,7 +412,7 @@ static void zstdgpu_ExecuteSequences_Lit(
                     else
                         retired = done;
 
-                    const bool coop = ready && matchLen[s] >= kzstdgpu_ExecuteSequences_CoopMinLen && offset[s] >= 2u;
+                    const bool coop = ready && matchLen[s] >= kzstdgpu_ExecuteSequences_CoopMinLen;
                     if (ready && !coop)
                         zstdgpu_ExecuteSequences_EmitMatch(
                             srt.inoutUnCompressedFramesData_Exec,
@@ -382,10 +428,19 @@ static void zstdgpu_ExecuteSequences_Lit(
                         const uint32_t ms = WaveReadLaneAt(matchSrc[s], owner);
                         const uint32_t ml = WaveReadLaneAt(matchLen[s], owner);
                         const uint32_t off = WaveReadLaneAt(offset[s], owner);
-                        const uint32_t stripe = (ml + width - 1u) / width;
-                        const uint32_t begin = zstdgpu_MinU32(lane * stripe, ml);
-                        const uint32_t count = zstdgpu_MinU32(stripe, ml - begin);
-                        if (off >= ml)
+                        const uint32_t2 stripe = zstdgpu_ExecuteSequences_Stripe(md, ml, lane, width);
+                        const uint32_t begin = stripe.x;
+                        const uint32_t count = stripe.y;
+                        if (off == 1u)
+                            zstdgpu_ExecuteSequences_Fill(
+                                srt.inoutUnCompressedFramesData_Exec,
+                                md + begin,
+                                count,
+                                zstdgpu_ExecuteSequences_LoadWord(srt.inoutUnCompressedFramesData_Exec, ms, 1u) & 255u);
+                        else if (off == 2u || off == 4u)
+                            zstdgpu_ExecuteSequences_EmitPattern(
+                                srt.inoutUnCompressedFramesData_Exec, md, ms, off, begin, count);
+                        else if (off >= ml)
                             zstdgpu_ExecuteSequences_Copy(
                                 srt.inoutUnCompressedFramesData_Exec,
                                 md + begin,
@@ -412,19 +467,19 @@ static void zstdgpu_ExecuteSequences_Lit(
                     }
                 }
             }
-            DeviceMemoryBarrier();
+            zstdgpu_ExecuteSequences_OutputBarrier();
             pending.x &= ~retired.x;
             pending.y &= ~retired.y;
             pending.z &= ~retired.z;
             pending.w &= ~retired.w;
         }
     }
-    const uint32_t remaining = litEnd - litOfs;
-    const uint32_t stripe = (remaining + width - 1u) / width;
-    const uint32_t begin = zstdgpu_MinU32(lane * stripe, remaining);
-    uint32_t count = dstOfs + begin < dstEnd
-                         ? zstdgpu_MinU32(stripe, zstdgpu_MinU32(remaining - begin, dstEnd - dstOfs - begin))
-                         : 0u;
+    if (litOfs >= litEnd || dstOfs >= dstEnd)
+        return;
+    const uint32_t remaining = zstdgpu_MinU32(litEnd - litOfs, dstEnd - dstOfs);
+    const uint32_t2 stripe = zstdgpu_ExecuteSequences_Stripe(dstOfs, remaining, lane, width);
+    const uint32_t begin = stripe.x;
+    uint32_t count = stripe.y;
     if (!rle)
         count = zstdgpu_MinU32(count, litOfs + begin < litBufEnd ? litBufEnd - litOfs - begin : 0u);
     if (rle)
@@ -436,7 +491,7 @@ static void zstdgpu_ExecuteSequences_Lit(
             literals,
             litOfs + begin,
             count);
-    DeviceMemoryBarrier();
+    zstdgpu_ExecuteSequences_OutputBarrier();
 }
 
 static void zstdgpu_ShaderEntry_ExecuteSequences(

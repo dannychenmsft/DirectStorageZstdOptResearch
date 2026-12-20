@@ -2058,6 +2058,98 @@ typedef struct zstdgpu_LitStreamInfo
     zstdgpu_OffsetAndSize dst;       //< offset and size of the decompressed literal stream in the transient uncompressed literal buffer
 } zstdgpu_LitStreamInfo;
 
+// Returns the `byteCount` (1-4) little-endian bytes at byte offset `offs`, loading only the dwords that hold them.
+static inline uint32_t zstdgpu_ByteOffsetLoadBytes(ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer, uint32_t offs, uint32_t byteCount)
+{
+    const uint32_t alignedOffs = offs & ~3u;
+    const uint32_t shift = (offs & 3u) << 3u;
+    uint32_t value = zstdgpu_ByteOffsetLoadU32(buffer, alignedOffs) >> shift;
+    if ((offs & 3u) + byteCount > 4u)
+    {
+        value |= zstdgpu_ByteOffsetLoadU32(buffer, alignedOffs + 4u) << (32u - shift);
+    }
+    return (byteCount < 4u) ? (value & ((1u << (byteCount << 3u)) - 1u)) : value;
+}
+
+/**
+ *  Locates Huffman-compressed literal stream `streamId` from the literal section of the compressed block it belongs to
+ *  (`LitStreamToCmpBlockId`), giving what [Parse Compressed Blocks] stores in `LitRefs` when it does not run with
+ *  `litStreamsInKernel`.
+ *
+ *  The block's `literal.size` holds the regenerated size and `literal.offs` its offset in the decompressed literals;
+ *  the literal section starts the block's `BlocksCMPRefs` range.
+ */
+static inline zstdgpu_LitStreamInfo zstdgpu_DeriveLitStreamInfo(ZSTDGPU_RO_RAW_BUFFER(uint32_t) CompressedData,
+                                                                ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize) BlocksCMPRefs,
+                                                                ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData) CompressedBlocks,
+                                                                ZSTDGPU_RO_BUFFER(uint32_t) LitStreamToCmpBlockId,
+                                                                uint32_t streamId)
+{
+    const uint32_t cmpBlockId = LitStreamToCmpBlockId[streamId];
+    const zstdgpu_CompressedBlockData block = CompressedBlocks[cmpBlockId];
+    const uint32_t litOffs = BlocksCMPRefs[cmpBlockId].offs;
+    const uint32_t streamIndex = streamId - block.litStreamIndex;
+    const uint32_t regeneratedSize = zstdgpu_DecodeLitSize(block.literal.size);
+
+    // `Literals_Section_Header` of a `Compressed_Literals_Block` or a `Treeless_Literals_Block`: 2 bits of type,
+    // 2 bits of `Size_Format`, then `Regenerated_Size` and `Compressed_Size` of 10, 10, 14 or 18 bits each.
+    const uint32_t header = zstdgpu_ByteOffsetLoadBytes(CompressedData, litOffs, 4u);
+    const uint32_t sizeFormat = (header >> 2u) & 3u;
+    uint32_t headerSize = 3u;
+    uint32_t compressedSize = (header >> 14u) & 0x3ffu;
+    if (2u == sizeFormat)
+    {
+        headerSize = 4u;
+        compressedSize = header >> 18u;
+    }
+    else if (3u == sizeFormat)
+    {
+        headerSize = 5u;
+        compressedSize = (header >> 22u) | (zstdgpu_ByteOffsetLoadBytes(CompressedData, litOffs + 4u, 1u) << 10u);
+    }
+
+    // `Huffman_Tree_Description` (`Compressed_Literals_Block` only): a header byte followed by either `headerByte`
+    // bytes of FSE-compressed weights or `headerByte - 127` 4-bit weights.
+    uint32_t treeSize = 0u;
+    if (2u == (header & 3u))
+    {
+        const uint32_t treeHeader = zstdgpu_ByteOffsetLoadBytes(CompressedData, litOffs + headerSize, 1u);
+        treeSize = 1u + ((treeHeader < 128u) ? treeHeader : ((treeHeader - 127u + 1u) >> 1u));
+    }
+
+    const uint32_t streamsOffs = litOffs + headerSize + treeSize;
+    const uint32_t streamsSize = compressedSize - treeSize;
+
+    zstdgpu_LitStreamInfo info;
+    if (0u == sizeFormat)
+    {
+        info.src.offs = streamsOffs;
+        info.src.size = streamsSize;
+        info.dst.offs = block.literal.offs;
+        info.dst.size = regeneratedSize;
+    }
+    else
+    {
+        // `Jump_Table`: the sizes of the first 3 streams, 2 bytes each; the 4th stream takes the remainder.
+        const uint32_t sizes01 = zstdgpu_ByteOffsetLoadBytes(CompressedData, streamsOffs, 4u);
+        const uint32_t size0 = sizes01 & 0xffffu;
+        const uint32_t size1 = sizes01 >> 16u;
+        const uint32_t size2 = zstdgpu_ByteOffsetLoadBytes(CompressedData, streamsOffs + 4u, 2u);
+        const uint32_t size3 = streamsSize - 6u - size0 - size1 - size2;
+
+        info.src.offs = streamsOffs + 6u
+                      + ((streamIndex > 0u) ? size0 : 0u)
+                      + ((streamIndex > 1u) ? size1 : 0u)
+                      + ((streamIndex > 2u) ? size2 : 0u);
+        info.src.size = (0u == streamIndex) ? size0 : ((1u == streamIndex) ? size1 : ((2u == streamIndex) ? size2 : size3));
+
+        const uint32_t dstSize = (regeneratedSize + 3u) / 4u;
+        info.dst.offs = block.literal.offs + streamIndex * dstSize;
+        info.dst.size = (streamIndex < 3u) ? dstSize : (regeneratedSize - dstSize * 3u);
+    }
+    return info;
+}
+
 typedef struct zstdgpu_SeqStreamInfo
 {
     zstdgpu_OffsetAndSize    src;        //< The offset and size of compressed sequence in the source(original, compressed) blob (in bytes)

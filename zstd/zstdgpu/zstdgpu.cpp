@@ -3834,9 +3834,11 @@ void zstdgpu_SubmitStage1(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
 
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Parse Compressed Blocks]");
-        // The LdsFseSeg [Decompress Sequences] kernel parses the LL/OF/ML FSE headers itself.
+        // The LdsFseSeg [Decompress Sequences] kernel parses the LL/OF/ML FSE headers itself, and a literal kernel that
+        // decodes the Huffman weights in LDS also locates its literal streams.
         zstdgpu_Bind_ParseCompressedBlocks_Stage1(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize, req->zstdFrameCount, req->DecompressLiterals_BuildsHufWeights ? 1u : 0u,
-                                                  req->DecompressSequences_BuildsSeqTables ? 1u : 0u);
+                                                  req->DecompressSequences_BuildsSeqTables ? 1u : 0u,
+                                                  req->DecompressLiterals_BuildsHufWeights ? 1u : 0u);
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
 
         ZSTDGPU_KERNEL_SCOPE(ParseCompressedBlocks, cmdList,
@@ -4178,6 +4180,7 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         // last written by [Parse Compressed Blocks]
         // next read by [Init Huffman Table and Decompress Literals]
         setResourceUavToSrvSync(barriers, bc ++, req->resData.gpuOnly.LitRefs);
+        setResourceUavToSrvSync(barriers, bc ++, req->resData.gpuOnly.LitStreamToCmpBlockId);
         // NOTE: HufWIdToHufLitId + HufLitIdToLitStreamId were already transitioned UAV->SRV before
         // [Compute Prefix Sum] and stay SRV for [Init Huffman Table and Decompress Literals].
         // last written by [Parse Compressed Blocks]
@@ -4630,6 +4633,8 @@ ZSTDGPU_API uint32_t zstdgpu_RetrieveGpuResults(zstdgpu_ResourceDataCpu *outGpuR
         // The literal kernel decoded the Huffman weights in LDS, so these buffers hold nothing to validate.
         outGpuResources->DecompressedHuffmanWeights = NULL;
         outGpuResources->DecompressedHuffmanWeightCount = NULL;
+        // It also located its literal streams itself: LitStreamToCmpBlockId replaces LitRefs, which is not written.
+        outGpuResources->LitRefs = NULL;
     }
     if (req->DecompressSequences_BuildsSeqTables)
     {

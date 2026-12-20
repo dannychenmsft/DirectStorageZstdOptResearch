@@ -1719,6 +1719,19 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
              */
             zstdgpu_Forward_BitBuffer_Skip(buffer, compressedSize);
         }
+        else if (0 != srt.litStreamsInKernel)
+        {
+            /*
+             *  The literal kernel locates each stream itself from this literal section header
+             *  (`zstdgpu_DeriveLitStreamInfo`), so only record the block every stream belongs to and
+             *  step over the payload, which `compressedSize` covers including the 4-stream jump table.
+             */
+            for (uint32_t streamIndex = 0; streamIndex < streamCount; ++streamIndex)
+            {
+                srt.inoutLitStreamToCmpBlockId[hufLitStreamStart + streamIndex] = threadId;
+            }
+            zstdgpu_Forward_BitBuffer_Skip(buffer, compressedSize);
+        }
         else if (1 == streamCount)
         {
             srt.inoutLitRefs[hufLitStreamStart].src.offs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
@@ -3179,6 +3192,10 @@ static void zstdgpu_PreInitHuffmanTableToLds(ZSTDGPU_RO_TYPED_BUFFER(uint32_t, u
 
 static inline void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t) CompressedData,
                                                                ZSTDGPU_RO_BUFFER(zstdgpu_LitStreamInfo) LitRefs,
+                                                               ZSTDGPU_RO_BUFFER(uint32_t) LitStreamToCmpBlockId,
+                                                               ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData) CompressedBlocks,
+                                                               ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize) BlocksCMPRefs,
+                                                               bool litStreamsInKernel,
                                                                ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) DecompressedLiterals,
                                                                ZSTDGPU_RW_BUFFER(uint32_t) DecompressedLiteralsAsDwords,
                                                                ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable,
@@ -3578,7 +3595,9 @@ ZSTDGPU_INIT_HUFFMAN_TABLE_AND_DECOMPRESS_LITERALS_LDS(0, InitHuffmanTableAndDec
 /**
  *  With `weightsInKernel`, each group decodes its table's Huffman weights into LDS from the HufRefs entry (see
  *  zstdgpu_DecodeHuffmanWeightsToLds) instead of reading those that [Decompress Huffman Weights] and
- *  [Decode Huffman Weights] left in memory. Callers pass a compile-time constant.
+ *  [Decode Huffman Weights] left in memory, and locates every literal stream from its block's literal section header
+ *  (see zstdgpu_DeriveLitStreamInfo) instead of reading LitRefs; [Parse Compressed Blocks] then runs with
+ *  `hufWeightsInKernel` and `litStreamsInKernel`. Callers pass a compile-time constant.
  */
 static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals_Impl(ZSTDGPU_PARAM_INOUT(zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT) srt, uint32_t groupId, uint32_t threadId, uint32_t tgSize, bool weightsInKernel)
 {
@@ -3664,6 +3683,10 @@ static void zstdgpu_ShaderEntry_InitHuffmanTable_And_DecompressLiterals_Impl(ZST
     zstdgpu_DecompressHuffmanCompressedLiterals(
         srt.inCompressedData,
         srt.inLitRefs,
+        srt.inLitStreamToCmpBlockId,
+        srt.inCompressedBlocks,
+        srt.inBlocksCMPRefs,
+        weightsInKernel,
         srt.inoutDecompressedLiterals,
         srt.inoutDecompressedLiterals_Dwords,
         GS_HuffmanTable,
@@ -3697,6 +3720,10 @@ static inline void zstdgpu_SampleHuffmanSymbolAndBitcnt(ZSTDGPU_PARAM_INOUT(uint
 
 void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t) CompressedData,
                                                  ZSTDGPU_RO_BUFFER(zstdgpu_LitStreamInfo) LitRefs,
+                                                 ZSTDGPU_RO_BUFFER(uint32_t) LitStreamToCmpBlockId,
+                                                 ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData) CompressedBlocks,
+                                                 ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize) BlocksCMPRefs,
+                                                 bool litStreamsInKernel,
                                                  ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t) DecompressedLiterals,
                                                  ZSTDGPU_RW_BUFFER(uint32_t) DecompressedLiteralsAsDwords,
                                                  ZSTDGPU_PARAM_LDS_IN(uint32_t) GS_HuffmanTable,
@@ -3724,7 +3751,15 @@ void zstdgpu_DecompressHuffmanCompressedLiterals(ZSTDGPU_RO_RAW_BUFFER(uint32_t)
     {
         const uint32_t literalStreamId = htLiteralStart + thisGroupLiteralStart + literalIndex;
 
-        zstdgpu_LitStreamInfo compressedLiteral = LitRefs[literalStreamId];
+        zstdgpu_LitStreamInfo compressedLiteral;
+        if (litStreamsInKernel)
+        {
+            compressedLiteral = zstdgpu_DeriveLitStreamInfo(CompressedData, BlocksCMPRefs, CompressedBlocks, LitStreamToCmpBlockId, literalStreamId);
+        }
+        else
+        {
+            compressedLiteral = LitRefs[literalStreamId];
+        }
         const uint32_t byteAlignedEnd  = compressedLiteral.dst.offs + compressedLiteral.dst.size;
         const uint32_t dwordAlignedEnd = zstdgpu_MaxU32(compressedLiteral.dst.offs, byteAlignedEnd & ~3u);
         const uint32_t dwordAlignedBeg = zstdgpu_MinU32((compressedLiteral.dst.offs + 3u) & ~3u, dwordAlignedEnd);

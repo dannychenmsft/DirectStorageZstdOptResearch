@@ -17,32 +17,33 @@
 
 #ifdef __hlsl_dx_compiler
 
-#define ZSTDGPU_SRT_RS_BIND_GROUP_ParseBlocksWrite "DescriptorTable(UAV(u0, space=11, numDescriptors=24))"
+#define ZSTDGPU_SRT_RS_BIND_GROUP_ParseBlocksWrite "DescriptorTable(UAV(u0, space=11, numDescriptors=25))"
 
 ZSTDGPU_RW_BUFFER(zstdgpu_Counters)             ZstdInOutCounters                       : register(u0, space11);
 ZSTDGPU_RW_BUFFER(zstdgpu_FseInfo)              ZstdInOutFseInfos                       : register(u1, space11);
 ZSTDGPU_RW_BUFFER(zstdgpu_CompressedBlockData)  ZstdInOutCompressedBlocks               : register(u2, space11);
 ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize)        ZstdInOutHufRefs                        : register(u3, space11);
 ZSTDGPU_RW_BUFFER(zstdgpu_LitStreamInfo)        ZstdInOutLitRefs                        : register(u4, space11);
-ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize)        ZstdInOutSeqStreamToRef                 : register(u5, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToLLenFseId           : register(u6, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToOffsFseId           : register(u7, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToMLenFseId           : register(u8, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToBlockId             : register(u9, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutBlockSizePrefix                : register(u10, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerFrameSeqStreamMinIdx        : register(u11, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerFrameSeqStreamMaxIdx        : register(u12, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerSeqStreamSeqStart           : register(u13, space11);
-ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutSeqCountPrefixLookback         : register(u14, space11);
-ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutBlockSeqCountPrefixLookback    : register(u15, space11);
-ZSTDGPU_RW_TYPED_BUFFER(int32_t, int16_t)       ZstdInOutFseProbs                       : register(u16, space11);
-ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t)      ZstdInOutDecompressedHuffmanWeightCount : register(u17, space11);
-ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutLitStreamCountPrefixLookback   : register(u18, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufWIdToHufLitId               : register(u19, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufLitIdToLitStreamId          : register(u20, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufLitIdToHufWId_DBG           : register(u21, space11);
-ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutHufLitCompactionLookback       : register(u22, space11);
-ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutBlockTableDefs                 : register(u23, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutLitStreamToCmpBlockId          : register(u5, space11);
+ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize)        ZstdInOutSeqStreamToRef                 : register(u6, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToLLenFseId           : register(u7, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToOffsFseId           : register(u8, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToMLenFseId           : register(u9, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutSeqStreamToBlockId             : register(u10, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutBlockSizePrefix                : register(u11, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerFrameSeqStreamMinIdx        : register(u12, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerFrameSeqStreamMaxIdx        : register(u13, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutPerSeqStreamSeqStart           : register(u14, space11);
+ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutSeqCountPrefixLookback         : register(u15, space11);
+ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutBlockSeqCountPrefixLookback    : register(u16, space11);
+ZSTDGPU_RW_TYPED_BUFFER(int32_t, int16_t)       ZstdInOutFseProbs                       : register(u17, space11);
+ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t)      ZstdInOutDecompressedHuffmanWeightCount : register(u18, space11);
+ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutLitStreamCountPrefixLookback   : register(u19, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufWIdToHufLitId               : register(u20, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufLitIdToLitStreamId          : register(u21, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutHufLitIdToHufWId_DBG           : register(u22, space11);
+ZSTDGPU_RW_BUFFER_GLC(uint32_t)                 ZstdInOutHufLitCompactionLookback       : register(u23, space11);
+ZSTDGPU_RW_BUFFER(uint32_t)                     ZstdInOutBlockTableDefs                 : register(u24, space11);
 
 template<typename T>
 static void zstdgpu_Srt_FillBindGroup_ParseBlocksWrite(ZSTDGPU_PARAM_INOUT(T) srt)
@@ -52,6 +53,7 @@ static void zstdgpu_Srt_FillBindGroup_ParseBlocksWrite(ZSTDGPU_PARAM_INOUT(T) sr
     srt.inoutCompressedBlocks               = ZstdInOutCompressedBlocks;
     srt.inoutHufRefs                        = ZstdInOutHufRefs;
     srt.inoutLitRefs                        = ZstdInOutLitRefs;
+    srt.inoutLitStreamToCmpBlockId          = ZstdInOutLitStreamToCmpBlockId;
     srt.inoutSeqStreamToRef                 = ZstdInOutSeqStreamToRef;
     srt.inoutSeqStreamToLLenFseId           = ZstdInOutSeqStreamToLLenFseId;
     srt.inoutSeqStreamToOffsFseId           = ZstdInOutSeqStreamToOffsFseId;
@@ -83,6 +85,7 @@ static void zstdgpu_Srt_FillBindGroup_ParseBlocksWrite(T &srt, const zstdgpu_Res
     srt.inoutCompressedBlocks               = cpuRes.CompressedBlocks;
     srt.inoutHufRefs                        = cpuRes.HufRefs;
     srt.inoutLitRefs                        = cpuRes.LitRefs;
+    srt.inoutLitStreamToCmpBlockId          = cpuRes.LitStreamToCmpBlockId;
     srt.inoutSeqStreamToRef                 = cpuRes.SeqStreamToRef;
     srt.inoutSeqStreamToLLenFseId           = cpuRes.SeqStreamToLLenFseId;
     srt.inoutSeqStreamToOffsFseId           = cpuRes.SeqStreamToOffsFseId;

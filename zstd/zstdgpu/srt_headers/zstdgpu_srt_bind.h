@@ -53,42 +53,43 @@ enum
     kzstdgpu_SrtRes_FseElems                            = 32,
     kzstdgpu_SrtRes_CompressedBlocks                    = 33,
     kzstdgpu_SrtRes_HufRefs                             = 34,
-    kzstdgpu_SrtRes_SeqStreamToRef                      = 35,
-    kzstdgpu_SrtRes_SeqStreamToLLenFseId                = 36,
-    kzstdgpu_SrtRes_SeqStreamToOffsFseId                = 37,
-    kzstdgpu_SrtRes_SeqStreamToMLenFseId                = 38,
-    kzstdgpu_SrtRes_SeqStreamToBlockId                  = 39,
-    kzstdgpu_SrtRes_PerFrameSeqStreamMinIdx             = 40,
-    kzstdgpu_SrtRes_PerFrameSeqStreamMaxIdx             = 41,
-    kzstdgpu_SrtRes_PerSeqStreamSeqStart                = 42,
-    kzstdgpu_SrtRes_SeqCountPrefixLookback              = 43,
-    kzstdgpu_SrtRes_BlockSeqCountPrefixLookback         = 44,
-    kzstdgpu_SrtRes_LitStreamCountPrefixLookback        = 45,
-    kzstdgpu_SrtRes_HufLitIdToHufWId_DBG                = 46,
-    kzstdgpu_SrtRes_HufLitCompactionLookback            = 47,
-    kzstdgpu_SrtRes_BlockTableDefs                      = 48,
-    kzstdgpu_SrtRes_DispatchArgs                        = 49,
-    kzstdgpu_SrtRes_FrameResumeState                    = 50,
-    kzstdgpu_SrtRes_PerFrameBlockCountRAWLookback       = 51,
-    kzstdgpu_SrtRes_PerFrameBlockCountRLELookback       = 52,
-    kzstdgpu_SrtRes_PerFrameBlockCountCMPLookback       = 53,
-    kzstdgpu_SrtRes_PerFrameBlockCountAllLookback       = 54,
-    kzstdgpu_SrtRes_FseArena                            = 55,
-    kzstdgpu_SrtRes_RawBlockSizePrefixLookback          = 56,
-    kzstdgpu_SrtRes_RleBlockSizePrefixLookback          = 57,
-    kzstdgpu_SrtRes_LitGroupEndPerHuffmanTableLookback  = 58,
-    kzstdgpu_SrtRes_PerSeqStreamFinalOffset1Lookback    = 59,
-    kzstdgpu_SrtRes_PerSeqStreamFinalOffset2Lookback    = 60,
-    kzstdgpu_SrtRes_PerSeqStreamFinalOffset3Lookback    = 61,
-    kzstdgpu_SrtRes_FseIndexLookbackLLen                = 62,
-    kzstdgpu_SrtRes_FseIndexLookbackOffs                = 63,
-    kzstdgpu_SrtRes_FseIndexLookbackMLen                = 64,
-    kzstdgpu_SrtRes_BlockSizePrefixLookback             = 65,
-    kzstdgpu_SrtRes_BlockDestOffs                       = 66,
-    kzstdgpu_SrtRes_DispatchCnts                        = 67,
-    kzstdgpu_SrtRes_Predicate                           = 68,
-    kzstdgpu_SrtRes_UnCompressedFramesRefs              = 69,
-    kzstdgpu_SrtRes_Count                               = 70
+    kzstdgpu_SrtRes_LitStreamToCmpBlockId               = 35,
+    kzstdgpu_SrtRes_SeqStreamToRef                      = 36,
+    kzstdgpu_SrtRes_SeqStreamToLLenFseId                = 37,
+    kzstdgpu_SrtRes_SeqStreamToOffsFseId                = 38,
+    kzstdgpu_SrtRes_SeqStreamToMLenFseId                = 39,
+    kzstdgpu_SrtRes_SeqStreamToBlockId                  = 40,
+    kzstdgpu_SrtRes_PerFrameSeqStreamMinIdx             = 41,
+    kzstdgpu_SrtRes_PerFrameSeqStreamMaxIdx             = 42,
+    kzstdgpu_SrtRes_PerSeqStreamSeqStart                = 43,
+    kzstdgpu_SrtRes_SeqCountPrefixLookback              = 44,
+    kzstdgpu_SrtRes_BlockSeqCountPrefixLookback         = 45,
+    kzstdgpu_SrtRes_LitStreamCountPrefixLookback        = 46,
+    kzstdgpu_SrtRes_HufLitIdToHufWId_DBG                = 47,
+    kzstdgpu_SrtRes_HufLitCompactionLookback            = 48,
+    kzstdgpu_SrtRes_BlockTableDefs                      = 49,
+    kzstdgpu_SrtRes_DispatchArgs                        = 50,
+    kzstdgpu_SrtRes_FrameResumeState                    = 51,
+    kzstdgpu_SrtRes_PerFrameBlockCountRAWLookback       = 52,
+    kzstdgpu_SrtRes_PerFrameBlockCountRLELookback       = 53,
+    kzstdgpu_SrtRes_PerFrameBlockCountCMPLookback       = 54,
+    kzstdgpu_SrtRes_PerFrameBlockCountAllLookback       = 55,
+    kzstdgpu_SrtRes_FseArena                            = 56,
+    kzstdgpu_SrtRes_RawBlockSizePrefixLookback          = 57,
+    kzstdgpu_SrtRes_RleBlockSizePrefixLookback          = 58,
+    kzstdgpu_SrtRes_LitGroupEndPerHuffmanTableLookback  = 59,
+    kzstdgpu_SrtRes_PerSeqStreamFinalOffset1Lookback    = 60,
+    kzstdgpu_SrtRes_PerSeqStreamFinalOffset2Lookback    = 61,
+    kzstdgpu_SrtRes_PerSeqStreamFinalOffset3Lookback    = 62,
+    kzstdgpu_SrtRes_FseIndexLookbackLLen                = 63,
+    kzstdgpu_SrtRes_FseIndexLookbackOffs                = 64,
+    kzstdgpu_SrtRes_FseIndexLookbackMLen                = 65,
+    kzstdgpu_SrtRes_BlockSizePrefixLookback             = 66,
+    kzstdgpu_SrtRes_BlockDestOffs                       = 67,
+    kzstdgpu_SrtRes_DispatchCnts                        = 68,
+    kzstdgpu_SrtRes_Predicate                           = 69,
+    kzstdgpu_SrtRes_UnCompressedFramesRefs              = 70,
+    kzstdgpu_SrtRes_Count                               = 71
 };
 
 /**
@@ -97,7 +98,7 @@ enum
  */
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ParseFrames              = 1;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_Memset                   = 2;
-static const uint32_t kzstdgpu_SrtConstsRootSlot_InitHuffmanTableAndDecompressLiterals = 5;
+static const uint32_t kzstdgpu_SrtConstsRootSlot_InitHuffmanTableAndDecompressLiterals = 8;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_PrefixSum                = 3;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_PropagateFseIndex        = 3;
 static const uint32_t kzstdgpu_SrtConstsRootSlot_ComputePrefixSum         = 6;
@@ -119,7 +120,7 @@ static const uint32_t kzstdgpu_SrtConstsRootSlot_ParseCompressedBlocks    = 6;
  * Descriptors each stage's bind groups occupy in the shader-visible heap.
  * Known at generation time; heap sizing needs it before any descriptor exists.
  */
-static const uint32_t zstdgpu_kSrtStageDescCount[] = { 22, 46, 21 };
+static const uint32_t zstdgpu_kSrtStageDescCount[] = { 22, 47, 21 };
 
 /** GPU descriptor table handles of the bind groups that live in stage 0. */
 struct zstdgpu_Srt_BindGroups_Stage0
@@ -476,6 +477,7 @@ static D3D12_GPU_DESCRIPTOR_HANDLE zstdgpu_Srt_InitBindGroup_ParseBlocksWrite(zs
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.CompressedBlocks, resInfo.CompressedBlocks_ByteSize, sizeof(zstdgpu_CompressedBlockData));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.HufRefs, resInfo.HufRefs_ByteSize, sizeof(zstdgpu_OffsetAndSize));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.LitRefs, resInfo.LitRefs_ByteSize, sizeof(zstdgpu_LitStreamInfo));
+    zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.LitStreamToCmpBlockId, resInfo.LitStreamToCmpBlockId_ByteSize, sizeof(uint32_t));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.SeqStreamToRef, resInfo.SeqStreamToRef_ByteSize, sizeof(zstdgpu_OffsetAndSize));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.SeqStreamToLLenFseId, resInfo.SeqStreamToLLenFseId_ByteSize, sizeof(uint32_t));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.SeqStreamToOffsFseId, resInfo.SeqStreamToOffsFseId_ByteSize, sizeof(uint32_t));
@@ -496,7 +498,7 @@ static D3D12_GPU_DESCRIPTOR_HANDLE zstdgpu_Srt_InitBindGroup_ParseBlocksWrite(zs
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.HufLitCompactionLookback, resInfo.HufLitCompactionLookback_ByteSize, sizeof(uint32_t));
     zstdgpu_Srt_PushStructBufferUav(cpuDest, descSize, device, b.BlockTableDefs, resInfo.BlockTableDefs_ByteSize, sizeof(uint32_t));
 
-    srts.heapOffset += 24;
+    srts.heapOffset += 25;
     return gpuDest;
 }
 
@@ -899,8 +901,11 @@ static void zstdgpu_Bind_InitHuffmanTableAndDecompressLiterals_Stage2(ID3D12Grap
     cmdList->SetComputeRootDescriptorTable(1 /* LiteralDwords */, srts.stage2.LiteralDwords);
     cmdList->SetComputeRootDescriptorTable(2 /* HuffmanWeights */, srts.stage2.HuffmanWeights);
     cmdList->SetComputeRootShaderResourceView(3 /* HufRefs */, b.HufRefs->GetGPUVirtualAddress());
-    cmdList->SetComputeRootShaderResourceView(4 /* DispatchArgs */, b.DispatchArgs->GetGPUVirtualAddress());
-    cmdList->SetComputeRoot32BitConstant(5 /* Consts */, streamsPerGroup, 2 /* streamsPerGroup */);
+    cmdList->SetComputeRootShaderResourceView(4 /* LitStreamToCmpBlockId */, b.LitStreamToCmpBlockId->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(5 /* CompressedBlocks */, b.CompressedBlocks->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(6 /* BlocksCMPRefs */, b.BlocksCMPRefs->GetGPUVirtualAddress());
+    cmdList->SetComputeRootShaderResourceView(7 /* DispatchArgs */, b.DispatchArgs->GetGPUVirtualAddress());
+    cmdList->SetComputeRoot32BitConstant(8 /* Consts */, streamsPerGroup, 2 /* streamsPerGroup */);
 }
 
 static void zstdgpu_Bind_ComputePrefixSum(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t literalsPerGroup)
@@ -1110,7 +1115,7 @@ static void zstdgpu_Bind_InitResources_Stage1(ID3D12GraphicsCommandList *cmdList
     cmdList->SetComputeRoot32BitConstant(2 /* Consts */, fseHeadersInKernel, 1 /* fseHeadersInKernel */);
 }
 
-static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t compressedBufferSizeInBytes, uint32_t frameCount, uint32_t hufWeightsInKernel, uint32_t fseHeadersInKernel)
+static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList *cmdList, const zstdgpu_Srts &srts, const zstdgpu_GpuOnlyBuffers &b, uint32_t compressedBufferSizeInBytes, uint32_t frameCount, uint32_t hufWeightsInKernel, uint32_t fseHeadersInKernel, uint32_t litStreamsInKernel)
 {
     d3d12aid_ComputeRsPs_Set(&srts.ParseCompressedBlocks, cmdList);
     cmdList->SetDescriptorHeaps(1, &srts.heap);
@@ -1124,6 +1129,7 @@ static void zstdgpu_Bind_ParseCompressedBlocks_Stage1(ID3D12GraphicsCommandList 
     cmdList->SetComputeRoot32BitConstant(6 /* Consts */, frameCount, 3 /* frameCount */);
     cmdList->SetComputeRoot32BitConstant(6 /* Consts */, hufWeightsInKernel, 4 /* hufWeightsInKernel */);
     cmdList->SetComputeRoot32BitConstant(6 /* Consts */, fseHeadersInKernel, 5 /* fseHeadersInKernel */);
+    cmdList->SetComputeRoot32BitConstant(6 /* Consts */, litStreamsInKernel, 6 /* litStreamsInKernel */);
 }
 
 #endif /* ZSTDGPU_SRT_GENERATED_BIND_H */

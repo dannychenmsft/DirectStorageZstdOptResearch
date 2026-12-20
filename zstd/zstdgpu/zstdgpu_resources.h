@@ -94,6 +94,7 @@
     ZSTDGPU_BUFFER(uint8_t                                  , DecompressedHuffmanWeightCount)   \
     \
     ZSTDGPU_BUFFER(zstdgpu_LitStreamInfo                    , LitRefs                       )   \
+    ZSTDGPU_BUFFER(uint32_t                                 , LitStreamToCmpBlockId         )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufLitIdToHufWId_DBG          )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufWIdToHufLitId              )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufLitIdToLitStreamId         )   \
@@ -379,7 +380,11 @@ static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo,
     const uint32_t FseInfos_Count = FseTable_Count;
 
     const uint32_t HufRefs_Count = cmpBlockCount;
-    const uint32_t LitRefs_Count = cmpBlockCount * 4;
+    // A literal kernel that decodes the Huffman weights in LDS also locates its streams from the block's literal
+    // section header, so each of the (up to 4) streams per block records only its block; one element keeps the
+    // unused buffer bindable.
+    const uint32_t LitRefs_Count = hufWeightsInKernel ? 1u : cmpBlockCount * 4;
+    const uint32_t LitStreamToCmpBlockId_Count = hufWeightsInKernel ? cmpBlockCount * 4 : 1u;
     const uint32_t HufLitIdToHufWId_DBG_Count = cmpBlockCount;
     const uint32_t HufWIdToHufLitId_Count = cmpBlockCount;
     const uint32_t HufLitIdToLitStreamId_Count = cmpBlockCount;

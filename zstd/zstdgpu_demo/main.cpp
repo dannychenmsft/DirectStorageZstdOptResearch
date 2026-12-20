@@ -944,7 +944,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
     // Parse Compressed Blocks on CPU with the same code we use on GPU
     {
         zstdgpu_ParseCompressedBlocks_SRT srt;
-        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount, /* hufWeightsInKernel */ 0u, /* fseHeadersInKernel */ 0u);
+        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount, /* hufWeightsInKernel */ 0u, /* fseHeadersInKernel */ 0u, /* litStreamsInKernel */ 0u);
         zstdgpu_Srt_FillInline(srt, srt.workItemCount);
 
         for (uint32_t i = 0; i < zstdCmpBlockCount; ++i)
@@ -2681,7 +2681,7 @@ static int demoRun(void *demoCtx)
 
                 if ((simGpu || chkGpu) && sweep == 0 && !skipRefValidation && (!partial || partialLastForBatch))
                 {
-                    zstdgpu_ResourceDataCpu gpuData;
+                    zstdgpu_ResourceDataCpu gpuData = {};
                     const uint32_t gpuDataAvailable = (partial || useSession) ? 0u : zstdgpu_RetrieveGpuResults(&gpuData, perRequestContext);
                     if (0 == gpuDataAvailable && 0 == b && !partial && !useSession)
                     {
@@ -2697,7 +2697,15 @@ static int demoRun(void *demoCtx)
                     {
                         if (chkGpu)
                         {
+                            // When the literal kernel derives its streams itself, the GPU
+                            // emits no LitRefs and the validator re-derives them from the
+                            // compressed bytes. CompressedData is an upload buffer that is
+                            // never read back, so point it at the reference store's copy;
+                            // GPU offsets match it in whole-buffer runs.
+                            uint32_t *const savedCompressedData = gpuData.CompressedData;
+                            gpuData.CompressedData = (uint32_t *)zstdData;
                             zstdgpu_ReferenceStore_Validate_CompressedBlocksData(&gpuData);
+                            gpuData.CompressedData = savedCompressedData;
                         }
 
                         zstdgpu_Test_DecompressHuffmanWeights(zstdCpu, gpuData, zstdCompressedFramesMemorySizeInBytes, chkGpu, simGpu);

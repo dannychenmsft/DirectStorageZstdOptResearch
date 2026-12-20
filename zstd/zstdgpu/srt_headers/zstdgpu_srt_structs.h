@@ -277,6 +277,9 @@ typedef struct zstdgpu_ExecuteSequences_SRT
     ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t)              inCompressedData;
     ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t)              inDecompressedLiterals;
     ZSTDGPU_RW_TYPED_BUFFER(uint32_t, uint8_t)              inoutUnCompressedFramesData;
+    ZSTDGPU_RO_RAW_BUFFER(uint32_t)                         inCompressedData_Exec;
+    ZSTDGPU_RO_RAW_BUFFER(uint32_t)                         inDecompressedLiterals_Exec;
+    ZSTDGPU_RW_RAW_BUFFER(uint32_t)                         inoutUnCompressedFramesData_Exec;
     ZSTDGPU_RO_BUFFER(zstdgpu_Counters)                     inCounters;
     ZSTDGPU_RO_BUFFER(uint32_t)                             inPerFrameBlockCountCMP;
     ZSTDGPU_RO_BUFFER(uint32_t)                             inBlockSizePrefix;

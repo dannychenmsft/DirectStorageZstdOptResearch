@@ -86,6 +86,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuExecuteSequences128.h"
 #include "ZstdGpuExecuteSequences64.h"
 #include "ZstdGpuExecuteSequences32.h"
+#include "ZstdGpuExecuteSequences32_WaveOrdered.h"
 #include "ZstdGpuFinaliseSequenceOffsets.h"
 #include "ZstdGpuInitFseTable.h"
 #include "ZstdGpuInitHuffmanTableAndDecompressLiterals.h"
@@ -610,6 +611,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(ExecuteSequences128                              ,   L"Execute Sequences 128")                                               \
     ZSTDGPU_KERNEL(ExecuteSequences64                               ,   L"Execute Sequences 64")                                                \
     ZSTDGPU_KERNEL(ExecuteSequences32                               ,   L"Execute Sequences 32")                                                \
+    ZSTDGPU_KERNEL(ExecuteSequences32_WaveOrdered                   ,   L"Execute Sequences 32 (Wave-Ordered Output)")                          \
     ZSTDGPU_KERNEL(FinaliseSequenceOffsets                          ,   L"Finalise Sequence Offsets")                                           \
     ZSTDGPU_KERNEL(InitFseTable                                     ,   L"Init Fse Table")                                                      \
     ZSTDGPU_KERNEL(InitHuffmanTableAndDecompressLiterals            ,   L"Init Huffman Table and Decompress Literals")                          \
@@ -1073,7 +1075,8 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
             context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
 
-            ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
+            // One wave executes a frame, so a 32-thread group matches the 32-lane wave instead of idling a second one.
+            ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences32);
         }
         else if (featureOptions1.WaveLaneCountMax == 128)
         {
@@ -1094,6 +1097,11 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             if (featureOptions1.WaveLaneCountMax == 64)
             {
                 ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
+            }
+            else if (desc.VendorId == 0x8086)
+            {
+                // Intel UAV fences are expensive; this variant relies on in-order wave memory operations instead.
+                ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences32_WaveOrdered);
             }
             else
             {

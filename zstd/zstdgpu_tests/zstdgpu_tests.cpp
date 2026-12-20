@@ -806,6 +806,124 @@ static void AppendRawRleFrame(
     expected.push_back(content);
 }
 
+// FSE-RLE tables give one literal per sequence and offsets of 1..4 or 128..131.
+static void AppendSequenceFrame(
+    std::vector<uint8_t>& data,
+    OffsetsAndSizes& refs,
+    Frames& expected,
+    uint32_t sequenceCount,
+    uint32_t matchSymbol,
+    uint32_t offsetSymbol,
+    bool rleLiterals = false)
+{
+    const uint32_t inputOffset = static_cast<uint32_t>(data.size());
+    const uint32_t seedSize = offsetSymbol == 2u ? 8u : 256u;
+    const uint32_t matchLength = matchSymbol == 43u ? 131u : matchSymbol + 3u;
+    const uint32_t matchBits = matchSymbol == 43u ? 7u : 0u;
+    const uint32_t literalSize = sequenceCount + 3u;
+    std::vector<uint8_t> content(seedSize);
+    for (uint32_t i = 0; i < seedSize; ++i)
+        content[i] = static_cast<uint8_t>(0x80u + 7u * i);
+    const std::vector<uint8_t> seed = content;
+    std::vector<uint8_t> literals(literalSize);
+    for (uint32_t i = 0; i < literalSize; ++i)
+        literals[i] = rleLiterals ? 0x5Au : static_cast<uint8_t>(13u * i + 1u);
+    for (uint32_t i = 0; i < sequenceCount; ++i)
+    {
+        content.push_back(literals[i]);
+        const uint32_t offset = (offsetSymbol == 2u ? 1u : 128u) + (i & 3u);
+        for (uint32_t j = 0; j < matchLength; ++j)
+            content.push_back(content[content.size() - offset]);
+    }
+    content.insert(content.end(), literals.begin() + sequenceCount, literals.end());
+
+    const uint8_t magic[] = {0x28, 0xB5, 0x2F, 0xFD};
+    data.insert(data.end(), std::begin(magic), std::end(magic));
+    data.push_back(0xA0); // Single segment, four-byte content size.
+    for (uint32_t i = 0; i < 4u; ++i)
+        data.push_back(static_cast<uint8_t>(content.size() >> (8u * i)));
+    const uint32_t rawHeader = seedSize << 3u;
+    for (uint32_t i = 0; i < 3u; ++i)
+        data.push_back(static_cast<uint8_t>(rawHeader >> (8u * i)));
+    data.insert(data.end(), seed.begin(), seed.end());
+
+    std::vector<uint8_t> block;
+    const uint32_t literalHeader = literalSize < 32u ? literalSize << 3u : (literalSize << 4u) | 4u;
+    block.push_back(static_cast<uint8_t>(literalHeader | (rleLiterals ? 1u : 0u)));
+    if (literalSize >= 32u)
+        block.push_back(static_cast<uint8_t>(literalHeader >> 8u));
+    if (rleLiterals)
+        block.push_back(literals[0]);
+    else
+        block.insert(block.end(), literals.begin(), literals.end());
+    if (sequenceCount < 128u)
+        block.push_back(static_cast<uint8_t>(sequenceCount));
+    else
+    {
+        block.push_back(static_cast<uint8_t>(128u + (sequenceCount >> 8u)));
+        block.push_back(static_cast<uint8_t>(sequenceCount));
+    }
+    if (sequenceCount != 0u)
+    {
+        block.insert(block.end(), {0x54u, 1u, static_cast<uint8_t>(offsetSymbol), static_cast<uint8_t>(matchSymbol)});
+        const uint32_t bitsPerSequence = offsetSymbol + matchBits;
+        std::vector<uint8_t> bits((sequenceCount * bitsPerSequence + 1u + 7u) / 8u);
+        // Extra bits are consumed backwards: offset bits, then match bits, for each sequence.
+        for (uint32_t i = 0; i < sequenceCount; ++i)
+        {
+            const uint32_t offset = (offsetSymbol == 2u ? 1u : 128u) + (i & 3u);
+            const uint32_t value = (offset + 3u - (1u << offsetSymbol)) << matchBits;
+            const uint32_t start = (sequenceCount - i - 1u) * bitsPerSequence;
+            for (uint32_t b = 0; b < bitsPerSequence; ++b)
+                bits[(start + b) >> 3u] |= static_cast<uint8_t>(((value >> b) & 1u) << ((start + b) & 7u));
+        }
+        const uint32_t endBit = sequenceCount * bitsPerSequence;
+        bits[endBit >> 3u] |= static_cast<uint8_t>(1u << (endBit & 7u));
+        block.insert(block.end(), bits.begin(), bits.end());
+    }
+    const uint32_t compressedHeader = (static_cast<uint32_t>(block.size()) << 3u) | 5u;
+    for (uint32_t i = 0; i < 3u; ++i)
+        data.push_back(static_cast<uint8_t>(compressedHeader >> (8u * i)));
+    data.insert(data.end(), block.begin(), block.end());
+    const uint32_t inputSize = static_cast<uint32_t>(data.size()) - inputOffset;
+    data.resize(DWORD_ALIGN(data.size()));
+    const uint32_t outputOffset = refs.UnCompressedFramesMemorySizeInBytes;
+    refs.InputOffsets.push_back({inputOffset, inputSize});
+    refs.OutputOffsets.push_back({outputOffset, static_cast<uint32_t>(content.size())});
+    refs.UnCompressedFramesMemorySizeInBytes =
+        outputOffset + ((static_cast<uint32_t>(content.size()) + 255u) & ~255u) + 256u;
+    expected.push_back(std::move(content));
+}
+
+TEST_F(ZstdDecompressionTests, SequenceExecutionWaveAndChunkBoundaries)
+{
+    std::vector<uint8_t> data;
+    OffsetsAndSizes refs{};
+    Frames expected;
+    for (uint32_t count : {0u, 1u, 31u, 32u, 63u, 64u, 127u, 128u, 129u, 257u})
+        AppendSequenceFrame(data, refs, expected, count, 1u, 2u);
+    ASSERT_EQ(expected, CpuDecompressFrames(data, refs));
+    ZstdDecompressionWork work(FindDefaultAdapter().Device.get(), L"Sequence Execution Boundaries");
+    std::vector<uint32_t> status;
+    EXPECT_EQ(expected, work.Decompress(data, refs, &status));
+    EXPECT_EQ(status, std::vector<uint32_t>(expected.size(), kzstdgpu_FrameStatus_Success));
+}
+
+TEST_F(ZstdDecompressionTests, SequenceExecutionIndependentAndLongOverlappingMatches)
+{
+    std::vector<uint8_t> data;
+    OffsetsAndSizes refs{};
+    Frames expected;
+    AppendSequenceFrame(data, refs, expected, 257u, 1u, 7u);
+    AppendSequenceFrame(data, refs, expected, 17u, 43u, 2u);
+    AppendSequenceFrame(data, refs, expected, 129u, 1u, 2u, true);
+    ASSERT_EQ(expected, CpuDecompressFrames(data, refs));
+    ZstdDecompressionWork work(FindDefaultAdapter().Device.get(), L"Sequence Execution Dependencies");
+    std::vector<uint32_t> status;
+    EXPECT_EQ(expected, work.Decompress(data, refs, &status));
+    EXPECT_EQ(status, std::vector<uint32_t>(expected.size(), kzstdgpu_FrameStatus_Success));
+}
+
 class PartialDecodeTest
 {
 public:
@@ -941,6 +1059,25 @@ TEST_F(ZstdDecompressionTests, PartialDecodeMatchesWholeDecode)
         {
             EXPECT_EQ(requests, 1u);
         }
+    }
+}
+
+TEST_F(ZstdDecompressionTests, PartialDecodeSequenceExecutionMatchesWholeDecode)
+{
+    PartialDecodeTest test(L"Partial Sequence Execution");
+    std::vector<uint8_t> data;
+    OffsetsAndSizes refs{};
+    Frames expected;
+    AppendSequenceFrame(data, refs, expected, 129u, 1u, 2u);
+    AppendSequenceFrame(data, refs, expected, 17u, 43u, 2u);
+    ASSERT_EQ(expected, CpuDecompressFrames(data, refs));
+    for (uint32_t budget : {256u, 512u, 1024u})
+    {
+        SCOPED_TRACE(testing::Message() << "budget " << budget);
+        uint32_t requests = 0;
+        std::vector<uint32_t> status;
+        EXPECT_EQ(expected, test.DecodeInRequests(data, refs, budget, requests, status));
+        EXPECT_EQ(status, std::vector<uint32_t>(status.size(), kzstdgpu_FrameStatus_Success));
     }
 }
 

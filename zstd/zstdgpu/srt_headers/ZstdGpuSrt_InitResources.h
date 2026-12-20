@@ -24,11 +24,12 @@ ZSTDGPU_RW_BUFFER(zstdgpu_Counters) ZstdInOutCounters   : register(u0);
 typedef struct zstdgpu_InitResources_Consts
 {
     uint32_t    initResourcesStage;
+    uint32_t    fseHeadersInKernel;
 } zstdgpu_InitResources_Consts;
 
 ConstantBuffer<zstdgpu_InitResources_Consts> ZstdConstants_InitResources : register(b0);
 
-#define ZSTDGPU_SRT_RS_InitResources ZSTDGPU_SRT_RS_BIND_GROUP_FseInit ", UAV(u0)" ", RootConstants(b0, num32BitConstants=1)"
+#define ZSTDGPU_SRT_RS_InitResources ZSTDGPU_SRT_RS_BIND_GROUP_FseInit ", UAV(u0)" ", RootConstants(b0, num32BitConstants=2)"
 
 static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_InitResources_SRT) srt)
 {
@@ -36,17 +37,20 @@ static void zstdgpu_Srt_Fill(ZSTDGPU_PARAM_INOUT(zstdgpu_InitResources_SRT) srt)
 
     srt.inoutCounters       = ZstdInOutCounters;
     srt.initResourcesStage  = ZstdConstants_InitResources.initResourcesStage;
+    srt.fseHeadersInKernel  = ZstdConstants_InitResources.fseHeadersInKernel;
 }
 
 #else
 
 static void zstdgpu_Srt_Fill(zstdgpu_InitResources_SRT &srt, const zstdgpu_ResourceDataCpu &cpuRes,
-                             uint32_t     initResourcesStage)
+                             uint32_t     initResourcesStage,
+                             uint32_t     fseHeadersInKernel)
 {
     zstdgpu_Srt_FillBindGroup_FseInit(srt, cpuRes);
 
     srt.inoutCounters       = cpuRes.Counters;
     srt.initResourcesStage  = initResourcesStage;
+    srt.fseHeadersInKernel  = fseHeadersInKernel;
 }
 
 #endif

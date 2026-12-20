@@ -66,6 +66,10 @@ typedef struct zstdgpu_InitHuffmanTableAndDecompressLiterals_SRT
     ZSTDGPU_RW_BUFFER(uint32_t)                             inoutDecompressedLiterals_Dwords;
     ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t)              inDecompressedHuffmanWeights;
     ZSTDGPU_RO_TYPED_BUFFER(uint32_t, uint8_t)              inDecompressedHuffmanWeightCount;
+    ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize)                inHufRefs;
+    ZSTDGPU_RO_BUFFER(uint32_t)                             inLitStreamToCmpBlockId;
+    ZSTDGPU_RO_BUFFER(zstdgpu_CompressedBlockData)          inCompressedBlocks;
+    ZSTDGPU_RO_BUFFER(zstdgpu_OffsetAndSize)                inBlocksCMPRefs;
     ZSTDGPU_RO_BUFFER(uint32_t)                             inDispatchArgs;
     uint32_t                                                tgOffset;
     uint32_t                                                workItemCount;
@@ -311,6 +315,7 @@ typedef struct zstdgpu_InitResources_SRT
     ZSTDGPU_RW_BUFFER(uint32_t)                             inoutFseElems;
     ZSTDGPU_RW_BUFFER(zstdgpu_Counters)                     inoutCounters;
     uint32_t                                                initResourcesStage;
+    uint32_t                                                fseHeadersInKernel;
 } zstdgpu_InitResources_SRT;
 
 typedef struct zstdgpu_ParseCompressedBlocks_SRT
@@ -320,6 +325,7 @@ typedef struct zstdgpu_ParseCompressedBlocks_SRT
     ZSTDGPU_RW_BUFFER(zstdgpu_CompressedBlockData)          inoutCompressedBlocks;
     ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize)                inoutHufRefs;
     ZSTDGPU_RW_BUFFER(zstdgpu_LitStreamInfo)                inoutLitRefs;
+    ZSTDGPU_RW_BUFFER(uint32_t)                             inoutLitStreamToCmpBlockId;
     ZSTDGPU_RW_BUFFER(zstdgpu_OffsetAndSize)                inoutSeqStreamToRef;
     ZSTDGPU_RW_BUFFER(uint32_t)                             inoutSeqStreamToLLenFseId;
     ZSTDGPU_RW_BUFFER(uint32_t)                             inoutSeqStreamToOffsFseId;
@@ -348,6 +354,9 @@ typedef struct zstdgpu_ParseCompressedBlocks_SRT
     uint32_t                                                workItemCount;
     uint32_t                                                compressedBufferSizeInBytes;
     uint32_t                                                frameCount;
+    uint32_t                                                hufWeightsInKernel;
+    uint32_t                                                fseHeadersInKernel;
+    uint32_t                                                litStreamsInKernel;
     uint32_t                                                compressedBlockCount;
 } zstdgpu_ParseCompressedBlocks_SRT;
 

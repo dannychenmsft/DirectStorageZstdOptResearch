@@ -125,6 +125,7 @@ ZSTDGPU_SRT_BIND_GROUP_BEGIN(ParseBlocksWrite, Stage1)
     ZSTDGPU_SRT_BUF_RW_STRUCT(zstdgpu_CompressedBlockData   , CompressedBlocks              )
     ZSTDGPU_SRT_BUF_RW_STRUCT(zstdgpu_OffsetAndSize         , HufRefs                       )
     ZSTDGPU_SRT_BUF_RW_STRUCT(zstdgpu_LitStreamInfo         , LitRefs                       )
+    ZSTDGPU_SRT_BUF_RW_STRUCT(uint32_t                      , LitStreamToCmpBlockId         )
     ZSTDGPU_SRT_BUF_RW_STRUCT(zstdgpu_OffsetAndSize         , SeqStreamToRef                )
     ZSTDGPU_SRT_BUF_RW_STRUCT(uint32_t                      , SeqStreamToLLenFseId          )
     ZSTDGPU_SRT_BUF_RW_STRUCT(uint32_t                      , SeqStreamToOffsFseId          )
@@ -171,6 +172,13 @@ ZSTDGPU_SRT_BEGIN(InitHuffmanTableAndDecompressLiterals, Indirect)
     ZSTDGPU_SRT_USE_BIND_GROUP(LiteralStreams)
     ZSTDGPU_SRT_USE_BIND_GROUP(LiteralDwords)
     ZSTDGPU_SRT_USE_BIND_GROUP(HuffmanWeights)
+
+    // Read only by the variant that decodes the Huffman weights itself (see `hufWeightsInKernel`).
+    ZSTDGPU_SRT_BUF_RO_STRUCT(zstdgpu_OffsetAndSize         , HufRefs                       )
+    // Read only by the variant that locates its literal streams itself (see `litStreamsInKernel`).
+    ZSTDGPU_SRT_BUF_RO_STRUCT(uint32_t                      , LitStreamToCmpBlockId         )
+    ZSTDGPU_SRT_BUF_RO_STRUCT(zstdgpu_CompressedBlockData   , CompressedBlocks              )
+    ZSTDGPU_SRT_BUF_RO_STRUCT(zstdgpu_OffsetAndSize         , BlocksCMPRefs                 )
 
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , tgOffset                      )
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , workItemCount                 )
@@ -410,6 +418,9 @@ ZSTDGPU_SRT_BEGIN(InitResources, Direct)
     ZSTDGPU_SRT_BUF_RW_STRUCT(zstdgpu_Counters              , Counters                      )
 
     ZSTDGPU_SRT_CONST(uint32_t                              , initResourcesStage            )
+    // Non-zero when [Decompress Sequences] parses the LL/OF/ML FSE headers itself: FseProbs then has no room for
+    // the default LL/OF/ML probabilities, so they are not copied.
+    ZSTDGPU_SRT_CONST(uint32_t                              , fseHeadersInKernel            )
 ZSTDGPU_SRT_END()
 
 ZSTDGPU_SRT_BEGIN(ParseCompressedBlocks, Indirect)
@@ -424,6 +435,16 @@ ZSTDGPU_SRT_BEGIN(ParseCompressedBlocks, Indirect)
     ZSTDGPU_SRT_CONST_INDIRECT(uint32_t                     , workItemCount                 )
     ZSTDGPU_SRT_CONST(uint32_t                              , compressedBufferSizeInBytes   )
     ZSTDGPU_SRT_CONST(uint32_t                              , frameCount                    )
+    // Non-zero when the literal kernel decodes the Huffman weights itself: each `HufRefs` entry then
+    // refers to the whole weight description (the bytes after its header byte, with the header byte as
+    // the size), and the FSE headers of the weights and the weight counts are not written.
+    ZSTDGPU_SRT_CONST(uint32_t                              , hufWeightsInKernel            )
+    // Non-zero when [Decompress Sequences] parses the LL/OF/ML FSE headers itself: the `FseInfos` entry of an
+    // FSE-compressed LL/OF/ML table then holds the byte offset of its header, and its probabilities are not written.
+    ZSTDGPU_SRT_CONST(uint32_t                              , fseHeadersInKernel            )
+    // Non-zero when the literal kernel locates its Huffman-compressed literal streams itself: each stream then
+    // records only its compressed block in `LitStreamToCmpBlockId`, and `LitRefs` is not written.
+    ZSTDGPU_SRT_CONST(uint32_t                              , litStreamsInKernel            )
 
     ZSTDGPU_SRT_CONST_INLINE(uint32_t                       , compressedBlockCount          )
 ZSTDGPU_SRT_END()

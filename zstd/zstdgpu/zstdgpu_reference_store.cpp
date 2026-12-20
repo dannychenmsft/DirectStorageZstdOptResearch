@@ -95,7 +95,7 @@ static zstdgpu_ResourceInfo GZstdInfo;
 void zstdgpu_ReferenceStore_AllocateMemory(void)
 {
     zstdgpu_ResourceInfo_Stage_0_Init(&GZstdInfo, GFrameCount, GZstdDataSize, 0);
-    zstdgpu_ResourceInfo_Stage_1_Init(&GZstdInfo, GBlockCountRAW, GBlockCountRLE, GBlockCountCMP, /* fseArenaStreamCapacity */ 0);
+    zstdgpu_ResourceInfo_Stage_1_Init(&GZstdInfo, GBlockCountRAW, GBlockCountRLE, GBlockCountCMP, /* fseArenaStreamCapacity */ 0, /* seqTablesInKernel */ false, /* hufWeightsInKernel */ false);
     zstdgpu_ResourceInfo_Stage_2_Init(&GZstdInfo, 4 * 1024 * 1024 /*literal count*/, 4 * 1024 * 1024 /*sequence count*/, 0 /*arena bytes: size exactly to the counts above*/, 0, 0);
 
     zstdgpu_ResourceDataCpu_InitZero(&GZstd);
@@ -936,7 +936,29 @@ ZSTDGPU_ENUM(Validate_Result) zstdgpu_ReferenceStore_Validate_CompressedBlocksDa
                 uint32_t tstLitaralOffset = tstCmpBlocks[i].litStreamIndex;
 
                 const zstdgpu_LitStreamInfo *refHufLiteral = &ref->LitRefs[refLiteralOffset];
-                const zstdgpu_LitStreamInfo *tstHufLiteral = &tst->LitRefs[tstLitaralOffset];
+                zstdgpu_LitStreamInfo tstDerivedHufLiteral[4] = {};
+                const zstdgpu_LitStreamInfo *tstHufLiteral = tstDerivedHufLiteral;
+                if (NULL != tst->LitRefs)
+                {
+                    tstHufLiteral = &tst->LitRefs[tstLitaralOffset];
+                }
+                else
+                {
+                    // The literal kernel located its streams itself (`litStreamsInKernel`), so [Parse Compressed Blocks]
+                    // recorded only the block of each stream: check that, then locate every stream the same way.
+                    const uint32_t streamCount = (zstdgpu_DecodeLitSize(refCmpBlocks[i].literal.size) == refHufLiteral[0].dst.size) ? 1u : 4u;
+                    for (uint32_t k = 0; k < streamCount; ++k)
+                    {
+                        if (tst->LitStreamToCmpBlockId[tstLitaralOffset + k] != i)
+                            return ZSTDGPU_ENUM_CONST(Validate_Failed);
+
+                        tstDerivedHufLiteral[k] = zstdgpu_DeriveLitStreamInfo(tst->CompressedData, tst->BlocksCMPRefs, tst->CompressedBlocks, tst->LitStreamToCmpBlockId, tstLitaralOffset + k);
+                        if (ZSTDGPU_ENUM_CONST(Validate_Success) != izstdgpu_ReferenceStore_Validate_OffsetAndSize(&refHufLiteral[k].src, &tstDerivedHufLiteral[k].src))
+                            return ZSTDGPU_ENUM_CONST(Validate_Failed);
+                        if (refHufLiteral[k].dst.size != tstDerivedHufLiteral[k].dst.size)
+                            return ZSTDGPU_ENUM_CONST(Validate_Failed);
+                    }
+                }
 
                 // Disabled because "block data" contains offset as "compressed block data size + offset"
                 //ZSTDGPU_ASSERT(refCompressedBlockData.literal.offs == refHufLiteral[0].dstOffs);

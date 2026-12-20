@@ -94,6 +94,7 @@
     ZSTDGPU_BUFFER(uint8_t                                  , DecompressedHuffmanWeightCount)   \
     \
     ZSTDGPU_BUFFER(zstdgpu_LitStreamInfo                    , LitRefs                       )   \
+    ZSTDGPU_BUFFER(uint32_t                                 , LitStreamToCmpBlockId         )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufLitIdToHufWId_DBG          )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufWIdToHufLitId              )   \
     ZSTDGPU_BUFFER(uint32_t                                 , HufLitIdToLitStreamId         )   \
@@ -321,7 +322,7 @@ static void zstdgpu_ResourceInfo_Stage_0_InitSize(zstdgpu_ResourceInfo *outInfo,
     ZSTDGPU_ALL_BUFFERS_LIST_STAGE_0()
 }
 
-static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo, uint32_t rawBlockCount, uint32_t rleBlockCount, uint32_t cmpBlockCount, uint32_t fseArenaStreamCapacity)
+static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo, uint32_t rawBlockCount, uint32_t rleBlockCount, uint32_t cmpBlockCount, uint32_t fseArenaStreamCapacity, bool seqTablesInKernel, bool hufWeightsInKernel)
 {
     const uint32_t BlocksRAWRefs_Count = rawBlockCount;
     const uint32_t BlocksRLERefs_Count = rleBlockCount;
@@ -352,12 +353,18 @@ static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo,
     const uint32_t SeqFseElemMaxCount = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs + kzstdgpu_FseElemMaxCount_MLen;
     const uint32_t NonRLE_FseTableCount = cmpBlockCount * 4 + 3; // 4 FSE tables per compressed block (Huff, LLen, Offs, MLen) + 3 default tables for (LLen, Offs, MLen);
     const uint32_t FseTable_Count = kzstdgpu_FseRleTableCount + NonRLE_FseTableCount;
-    const uint32_t FseProbs_Count = zstdgpu_FseProbCount(cmpBlockCount);
-    // With the FSE arena (non-zero capacity), [Decompress Sequences] builds the sequence tables itself,
-    // so only the RLE and Huffman weight tables (which lead the layout) are persisted.
+    // A [Decompress Sequences] kernel that builds the sequence tables in LDS also parses their headers itself
+    // (`fseHeadersInKernel`), so FseProbs only holds the Huffman weight probabilities, which lead the layout, unless
+    // the literal kernel decodes those itself too; a few elements keep the buffer bindable.
+    const uint32_t FseProbs_Count = seqTablesInKernel
+                                  ? zstdgpu_MaxU32(4u, hufWeightsInKernel ? 0u : cmpBlockCount * kzstdgpu_FseProbStride_HufW)
+                                  : zstdgpu_FseProbCount(cmpBlockCount);
+    // With the FSE arena (non-zero capacity), or with a [Decompress Sequences] kernel that builds the sequence
+    // tables in LDS, only the RLE and Huffman weight tables (which lead the layout) are persisted. When the literal
+    // kernel also decodes the Huffman weights itself, only the RLE tables remain.
     const bool usesFseArena = 0 != fseArenaStreamCapacity;
-    const uint32_t FseTableElem_Count = usesFseArena
-                                      ? kzstdgpu_FseRleTableCount + cmpBlockCount * kzstdgpu_FseElemMaxCount_HufW
+    const uint32_t FseTableElem_Count = (usesFseArena || seqTablesInKernel)
+                                      ? kzstdgpu_FseRleTableCount + (hufWeightsInKernel ? 0u : cmpBlockCount * kzstdgpu_FseElemMaxCount_HufW)
                                       : kzstdgpu_FseRleTableCount + cmpBlockCount * (kzstdgpu_FseElemMaxCount_HufW + SeqFseElemMaxCount) + SeqFseElemMaxCount;
 
     const uint32_t FseElems_Count = FseTableElem_Count;
@@ -366,13 +373,18 @@ static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo,
     const uint32_t FseArena_Count = zstdgpu_MaxU32(1u, zstdgpu_FseArena_HeaderDwCount(outInfo->FseArena_StreamCount)
                                                      + outInfo->FseArena_StreamCount * kzstdgpu_FseArena_StreamDwCount);
 
-    const uint32_t DecompressedHuffmanWeights_Count = cmpBlockCount * kzstdgpu_HuffmanWeightBytesPerTable;
-    const uint32_t DecompressedHuffmanWeightCount_Count = cmpBlockCount;
+    // The literal kernel that decodes Huffman weights in LDS reads none from memory; a few bytes keep both bindable.
+    const uint32_t DecompressedHuffmanWeights_Count = hufWeightsInKernel ? 4u : cmpBlockCount * kzstdgpu_HuffmanWeightBytesPerTable;
+    const uint32_t DecompressedHuffmanWeightCount_Count = hufWeightsInKernel ? 4u : cmpBlockCount;
 
     const uint32_t FseInfos_Count = FseTable_Count;
 
     const uint32_t HufRefs_Count = cmpBlockCount;
-    const uint32_t LitRefs_Count = cmpBlockCount * 4;
+    // A literal kernel that decodes the Huffman weights in LDS also locates its streams from the block's literal
+    // section header, so each of the (up to 4) streams per block records only its block; one element keeps the
+    // unused buffer bindable.
+    const uint32_t LitRefs_Count = hufWeightsInKernel ? 1u : cmpBlockCount * 4;
+    const uint32_t LitStreamToCmpBlockId_Count = hufWeightsInKernel ? cmpBlockCount * 4 : 1u;
     const uint32_t HufLitIdToHufWId_DBG_Count = cmpBlockCount;
     const uint32_t HufWIdToHufLitId_Count = cmpBlockCount;
     const uint32_t HufLitIdToLitStreamId_Count = cmpBlockCount;
@@ -569,9 +581,9 @@ static void zstdgpu_ResourceInfo_Stage_0_Init(zstdgpu_ResourceInfo *outInfo, uin
     zstdgpu_ResourceInfo_Stage_0_InitOffsetGpu2Cpu(outInfo);
 }
 
-static void zstdgpu_ResourceInfo_Stage_1_Init(zstdgpu_ResourceInfo *outInfo, uint32_t rawBlockCount, uint32_t rleBlockCount, uint32_t cmpBlockCount, uint32_t fseArenaStreamCapacity)
+static void zstdgpu_ResourceInfo_Stage_1_Init(zstdgpu_ResourceInfo *outInfo, uint32_t rawBlockCount, uint32_t rleBlockCount, uint32_t cmpBlockCount, uint32_t fseArenaStreamCapacity, bool seqTablesInKernel, bool hufWeightsInKernel)
 {
-    zstdgpu_ResourceInfo_Stage_1_InitSize(outInfo, rawBlockCount, rleBlockCount, cmpBlockCount, fseArenaStreamCapacity);
+    zstdgpu_ResourceInfo_Stage_1_InitSize(outInfo, rawBlockCount, rleBlockCount, cmpBlockCount, fseArenaStreamCapacity, seqTablesInKernel, hufWeightsInKernel);
     zstdgpu_ResourceInfo_Stage_1_InitOffsetGpuOnly(outInfo);
     zstdgpu_ResourceInfo_Stage_1_InitOffsetCpu2Gpu(outInfo);
     zstdgpu_ResourceInfo_Stage_1_InitOffsetGpu2Cpu(outInfo);

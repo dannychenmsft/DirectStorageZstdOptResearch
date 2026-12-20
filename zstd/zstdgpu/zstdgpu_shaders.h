@@ -3445,6 +3445,28 @@ static zstdgpu_OffsetAndSize zstdgpu_GetSequenceStartAndCount(ZSTDGPU_PARAM_INOU
     return ref;
 }
 
+// Extra bits are low 5 bits, rest are baseline.
+// It could be better/simpler to not bitpack (use uint32_t2), but the LLVM-SROA pass in DXC might split that up; a single load is desired.
+static const uint32_t kzstdgpu_SeqLLenExtraBitsAndBaselines[36] =
+{
+        0 << 5 |  0,     1 << 5 |  0,     2 << 5 |  0,     3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,
+        8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,    11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,
+       16 << 5 |  1,    18 << 5 |  1,    20 << 5 |  1,    22 << 5 |  1,    24 << 5 |  2,    28 << 5 |  2,    32 << 5 |  3,    40 << 5 |  3,
+       48 << 5 |  4,    64 << 5 |  6,   128 << 5 |  7,   256 << 5 |  8,   512 << 5 |  9,  1024 << 5 | 10,  2048 << 5 | 11,  4096 << 5 | 12,
+     8192 << 5 | 13, 16384 << 5 | 14, 32768 << 5 | 15, 65536 << 5 | 16
+};
+
+static const uint32_t kzstdgpu_SeqMLenExtraBitsAndBaselines[53] =
+{
+        3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,     8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,
+       11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,    16 << 5 |  0,    17 << 5 |  0,    18 << 5 |  0,
+       19 << 5 |  0,    20 << 5 |  0,    21 << 5 |  0,    22 << 5 |  0,    23 << 5 |  0,    24 << 5 |  0,    25 << 5 |  0,    26 << 5 |  0,
+       27 << 5 |  0,    28 << 5 |  0,    29 << 5 |  0,    30 << 5 |  0,    31 << 5 |  0,    32 << 5 |  0,    33 << 5 |  0,    34 << 5 |  0,
+       35 << 5 |  1,    37 << 5 |  1,    39 << 5 |  1,    41 << 5 |  1,    43 << 5 |  2,    47 << 5 |  2,    51 << 5 |  3,    59 << 5 |  3,
+       67 << 5 |  4,    83 << 5 |  4,    99 << 5 |  5,   131 << 5 |  7,   259 << 5 |  8,   515 << 5 |  9,  1027 << 5 | 10,  2051 << 5 | 11,
+     4099 << 5 | 12,  8195 << 5 | 13, 16387 << 5 | 14, 32771 << 5 | 15, 65539 << 5 | 16
+};
+
 static void zstdgpu_ReadSeqBitsAndDecompress(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) bitBuffer,
                                              ZSTDGPU_PARAM_IN(uint32_t) symbolLLen,
                                              ZSTDGPU_PARAM_IN(uint32_t) symbolOffs,
@@ -3454,35 +3476,13 @@ static void zstdgpu_ReadSeqBitsAndDecompress(ZSTDGPU_PARAM_INOUT(zstdgpu_Backwar
                                              ZSTDGPU_PARAM_INOUT(uint32_t) outMLen,
                                              bool skipOffsRefill)
 {
-    // Extra bits are low 5 bits, rest are baseline.
-    // It could be better/simpler to not bitpack (use uint32_t2), but the LLVM-SROA pass in DXC might split that up; a single load is desired.
-    static const uint32_t SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[36] =
-    {
-            0 << 5 |  0,     1 << 5 |  0,     2 << 5 |  0,     3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,
-            8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,    11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,
-           16 << 5 |  1,    18 << 5 |  1,    20 << 5 |  1,    22 << 5 |  1,    24 << 5 |  2,    28 << 5 |  2,    32 << 5 |  3,    40 << 5 |  3,
-           48 << 5 |  4,    64 << 5 |  6,   128 << 5 |  7,   256 << 5 |  8,   512 << 5 |  9,  1024 << 5 | 10,  2048 << 5 | 11,  4096 << 5 | 12,
-         8192 << 5 | 13, 16384 << 5 | 14, 32768 << 5 | 15, 65536 << 5 | 16
-    };
-
-    static const uint32_t SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[53] =
-    {
-            3 << 5 |  0,     4 << 5 |  0,     5 << 5 |  0,     6 << 5 |  0,     7 << 5 |  0,     8 << 5 |  0,     9 << 5 |  0,    10 << 5 |  0,
-           11 << 5 |  0,    12 << 5 |  0,    13 << 5 |  0,    14 << 5 |  0,    15 << 5 |  0,    16 << 5 |  0,    17 << 5 |  0,    18 << 5 |  0,
-           19 << 5 |  0,    20 << 5 |  0,    21 << 5 |  0,    22 << 5 |  0,    23 << 5 |  0,    24 << 5 |  0,    25 << 5 |  0,    26 << 5 |  0,
-           27 << 5 |  0,    28 << 5 |  0,    29 << 5 |  0,    30 << 5 |  0,    31 << 5 |  0,    32 << 5 |  0,    33 << 5 |  0,    34 << 5 |  0,
-           35 << 5 |  1,    37 << 5 |  1,    39 << 5 |  1,    41 << 5 |  1,    43 << 5 |  2,    47 << 5 |  2,    51 << 5 |  3,    59 << 5 |  3,
-           67 << 5 |  4,    83 << 5 |  4,    99 << 5 |  5,   131 << 5 |  7,   259 << 5 |  8,   515 << 5 |  9,  1027 << 5 | 10,  2051 << 5 | 11,
-         4099 << 5 | 12,  8195 << 5 | 13, 16387 << 5 | 14, 32771 << 5 | 15, 65539 << 5 | 16
-    };
-
     ZSTDGPU_ASSERT(symbolLLen < 36);
     ZSTDGPU_ASSERT(symbolMLen < 53);
     ZSTDGPU_ASSERT(symbolOffs <= (kzstdgpu_SeqOffset_Encoded_BitBase - 1));
     const uint32_t symbolOffs_Clamped = zstdgpu_MinU32(symbolOffs, kzstdgpu_SeqOffset_Encoded_BitBase - 1);
 
-    const uint32_t llenInfo = SEQ_LITERAL_LENGTH_EXTRA_BITS_AND_BASELINES[symbolLLen];
-    const uint32_t mlenInfo = SEQ_MATCH_LENGTH_EXTRA_BITS_AND_BASELINES[symbolMLen];
+    const uint32_t llenInfo = kzstdgpu_SeqLLenExtraBitsAndBaselines[symbolLLen];
+    const uint32_t mlenInfo = kzstdgpu_SeqMLenExtraBitsAndBaselines[symbolMLen];
     const uint32_t bitcntLLen = llenInfo & 31;
     const uint32_t bitcntOffs = symbolOffs_Clamped;
     const uint32_t bitcntMLen = mlenInfo & 31;
@@ -3937,6 +3937,7 @@ static uint32_t zstdgpu_FseArena_TableOffset(uint32_t tableType)
     return tableType == 0 ? kzstdgpu_FseArena_StreamOffsetLLen
                           : (tableType == 1 ? kzstdgpu_FseArena_StreamOffsetOffs : kzstdgpu_FseArena_StreamOffsetMLen);
 }
+#endif
 
 // Narrows `match`, a mask of the wave's first 32 lanes, to the lanes whose `value` agrees with this lane's in bit `bit`.
 static uint32_t zstdgpu_FseArena_WaveMatchBit(uint32_t match, uint32_t value, uint32_t bit)
@@ -3945,27 +3946,71 @@ static uint32_t zstdgpu_FseArena_WaveMatchBit(uint32_t match, uint32_t value, ui
     return match & (WaveActiveBallot(isSet).x ^ (isSet ? 0u : ~0u));
 }
 
-// Builds one LL/OF/ML decode table into the arena at `dst` from its normalized distribution in FseProbs
-// with the canonical zstd construction, bit-identical to zstdgpu_ShaderEntry_InitFseTable. The calling
-// wave builds the table cooperatively in `scratch`, `kzstdgpu_FseArena_BuildScratchDwCount` dwords of LDS
-// it owns, and stores each run of consecutive table elements with one coalesced store.
-static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
-                                        uint32_t fseIdx,
-                                        uint32_t dst,
-                                        zstdgpu_lds_uintptr_t scratch,
-                                        uint32_t laneIdx,
-                                        uint32_t laneCnt)
+/**
+ *  An entry of the LDS-resident decode tables of `zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg`:
+ *
+ *      [5:0]   symbol, clamped to the largest the table type defines
+ *      [15:8]  bits a sequence reads for this table: the symbol's extra bits plus the state bits
+ *      [21:17] state bits
+ *      [30:22] next state base
+ *
+ *  The fields are spaced so that the sum of a sequence's three entries keeps the read and state bit totals
+ *  in [15:8] and [21:17] (at most 86 and 26).
+ */
+static uint32_t zstdgpu_FseLds_PackEntry(uint32_t tableType, uint32_t symbol, uint32_t bitcnt, uint32_t nextBase)
+{
+    uint32_t clamped;
+    uint32_t extra;
+    if (tableType == 0)
+    {
+        clamped = zstdgpu_MinU32(symbol, 35u);
+        extra = kzstdgpu_SeqLLenExtraBitsAndBaselines[clamped] & 31u;
+    }
+    else if (tableType == 1)
+    {
+        clamped = zstdgpu_MinU32(symbol, kzstdgpu_SeqOffset_Encoded_BitBase - 1u);
+        extra = clamped;
+    }
+    else
+    {
+        clamped = zstdgpu_MinU32(symbol, 52u);
+        extra = kzstdgpu_SeqMLenExtraBitsAndBaselines[clamped] & 31u;
+    }
+    return clamped | ((extra + bitcnt) << 8u) | (bitcnt << 17u) | (nextBase << 22u);
+}
+
+// Builds one LL/OF/ML decode table from its normalized distribution in FseProbs with the canonical zstd
+// construction, bit-identical to zstdgpu_ShaderEntry_InitFseTable. The calling wave builds the table
+// cooperatively in LDS. With `toLds` false, the table goes to the arena at `dst`, and `scratch` holds
+// `kzstdgpu_FseArena_BuildScratchDwCount` dwords; each run of consecutive table elements is one coalesced
+// store. With `toLds` true, the table goes to `ldsDst` as `zstdgpu_FseLds_PackEntry` entries of `tableType`,
+// the table itself holds the symbol spread, and `scratch` holds `2 * kzstdgpu_MaxCount_FseProbs` dwords.
+static void zstdgpu_FseTable_Build(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                   uint32_t fseIdx,
+                                   uint32_t dst,
+                                   zstdgpu_lds_uintptr_t ldsDst,
+                                   zstdgpu_lds_uintptr_t scratch,
+                                   uint32_t laneIdx,
+                                   uint32_t laneCnt,
+                                   bool toLds,
+                                   uint32_t tableType)
 {
     if (fseIdx < kzstdgpu_FseRleTableCount)
     {
         // RLE table: a single element whose symbol is the table index.
         if (0 == laneIdx)
-            srt.inoutFseArena[dst] = zstdgpu_PackFseElem(fseIdx, 0, 0);
+        {
+            if (toLds)
+                zstdgpu_LdsStoreU32(ldsDst, zstdgpu_FseLds_PackEntry(tableType, fseIdx, 0, 0));
+            else
+                srt.inoutFseArena[dst] = zstdgpu_PackFseElem(fseIdx, 0, 0);
+        }
         return;
     }
 
-    const zstdgpu_lds_uintptr_t spread     = scratch;
-    const zstdgpu_lds_uintptr_t positive   = scratch + kzstdgpu_MaxCount_FseElems;
+    // In LDS mode each position's symbol is read just before the same lane overwrites it with the entry.
+    const zstdgpu_lds_uintptr_t spread     = toLds ? ldsDst : scratch;
+    const zstdgpu_lds_uintptr_t positive   = toLds ? scratch : scratch + kzstdgpu_MaxCount_FseElems;
     const zstdgpu_lds_uintptr_t symbolNext = positive + kzstdgpu_MaxCount_FseProbs;
 
     const uint32_t info         = srt.inFseInfos[fseIdx].fseProbCountAndAccuracyLog2;
@@ -4054,11 +4099,25 @@ static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSe
             const uint32_t next = zstdgpu_LdsLoadU32(symbolNext + symbol);
             const uint32_t nstate = next + rank;
             const uint32_t bitcnt = accuracyLog2 - zstdgpu_FindFirstBitHiU32(nstate);
-            srt.inoutFseArena[dst + pos] = zstdgpu_PackFseElem(symbol, bitcnt, (nstate << bitcnt) - tblCount);
+            if (toLds)
+                zstdgpu_LdsStoreU32(ldsDst + pos, zstdgpu_FseLds_PackEntry(tableType, symbol, bitcnt, (nstate << bitcnt) - tblCount));
+            else
+                srt.inoutFseArena[dst + pos] = zstdgpu_PackFseElem(symbol, bitcnt, (nstate << bitcnt) - tblCount);
             if (0u == (match >> laneIdx >> 1u))
                 zstdgpu_LdsStoreU32(symbolNext + symbol, next + zstdgpu_CountBitsU32(match));
         }
     }
+}
+
+#if kzstdgpu_DecompressSequences_FseArena
+static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                        uint32_t fseIdx,
+                                        uint32_t dst,
+                                        zstdgpu_lds_uintptr_t scratch,
+                                        uint32_t laneIdx,
+                                        uint32_t laneCnt)
+{
+    zstdgpu_FseTable_Build(srt, fseIdx, dst, scratch, scratch, laneIdx, laneCnt, false, 0);
 }
 #endif
 
@@ -4378,6 +4437,350 @@ ZSTDGPU_WARN_POP_MSVC()
 #undef kzstdgpu_DecompressSequences_FseArena_UNDEF
 #undef kzstdgpu_DecompressSequences_FseArena
 #endif
+
+// LDS of zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg: the stream's three decode tables, then the table
+// build's lists of positive-count symbols and of each symbol's next state.
+#define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_FSE_SEG_LDS(base, size)                \
+    ZSTDGPU_LDS_SIZE(size)                                                      \
+    ZSTDGPU_LDS_BASE(base)                                                      \
+    ZSTDGPU_LDS_REGION(FseTableLLen , kzstdgpu_FseElemMaxCount_LLen)            \
+    ZSTDGPU_LDS_REGION(FseTableOffs , kzstdgpu_FseElemMaxCount_Offs)            \
+    ZSTDGPU_LDS_REGION(FseTableMLen , kzstdgpu_FseElemMaxCount_MLen)            \
+    ZSTDGPU_LDS_REGION(FseTableBuild, 2u * kzstdgpu_MaxCount_FseProbs)
+
+#include "zstdgpu_lds_decl_size.h"
+ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_FSE_SEG_LDS(0, DecompressSequences_LdsFseSeg);
+#include "zstdgpu_lds_decl_undef.h"
+
+// A stream splits into at most one segment per lane, and only into segments of at least this many sequences.
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_MinSeqPerSegment = 16u;
+// Below this many segments, the walk that positions them costs more than decoding them in parallel saves.
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_MinSegmentCount = 4u;
+
+// Resolves an offset decoded as if its segment started the block against the offsets the segment starts with.
+static uint32_t zstdgpu_LdsFseSeg_ApplyStartOffsets(uint32_t offset, uint32_t start1, uint32_t start2, uint32_t start3)
+{
+    return 0 != zstdgpu_DecodeSeqRepeatOffsetEncoded(offset)
+         ? zstdgpu_DecodeSeqRepeatOffsetAndApplyPreviousOffsets(offset, start1, start2, start3)
+         : offset;
+}
+
+// Decodes sequences [seqIdx, seqEnd) with the LDS tables, from `bitBuffer` and states positioned at `seqIdx`, and
+// stores their records. Leaves `bitBuffer` and the states positioned at `seqEnd`; the stream's last sequence,
+// `streamEnd - 1`, updates no state. `encodedEnd` ends the last record stored with a repeat-encoded offset.
+static void zstdgpu_LdsFseSeg_DecodeRange(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                          ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) bitBuffer,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) stateLLen,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) stateOffs,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) stateMLen,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) offset1,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) offset2,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) offset3,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) totalMLen,
+                                          ZSTDGPU_PARAM_INOUT(uint32_t) encodedEnd,
+                                          zstdgpu_lds_uintptr_t tableLLen,
+                                          zstdgpu_lds_uintptr_t tableOffs,
+                                          zstdgpu_lds_uintptr_t tableMLen,
+                                          uint32_t maskLLen,
+                                          uint32_t maskOffs,
+                                          uint32_t maskMLen,
+                                          uint32_t seqIdx,
+                                          uint32_t seqEnd,
+                                          uint32_t streamEnd)
+{
+    for (; seqIdx < seqEnd; ++seqIdx)
+    {
+        const uint32_t entryLLen = zstdgpu_LdsLoadU32(tableLLen + stateLLen);
+        const uint32_t entryOffs = zstdgpu_LdsLoadU32(tableOffs + stateOffs);
+        const uint32_t entryMLen = zstdgpu_LdsLoadU32(tableMLen + stateMLen);
+
+        uint32_t llen = 0, offs = 0, mlen = 0;
+        zstdgpu_ReadSeqBitsAndDecompress(bitBuffer, entryLLen & 63u, entryOffs & 63u, entryMLen & 63u, llen, offs, mlen, false);
+        offs = zstdgpu_UpdatePreviousAndRecomputeIncoming(offset1, offset2, offset3, offs, llen);
+        totalMLen += mlen;
+
+        if (seqIdx + 1u != streamEnd)
+        {
+            const uint32_t bitcntLLen = (entryLLen >> 17u) & 31u;
+            const uint32_t bitcntOffs = (entryOffs >> 17u) & 31u;
+            const uint32_t bitcntMLen = (entryMLen >> 17u) & 31u;
+            uint32_t bits = zstdgpu_Backward_BitBuffer_V0_Get(bitBuffer, bitcntLLen + bitcntOffs + bitcntMLen);
+            stateOffs = ((entryOffs >> 22u) + (bits & ((1u << bitcntOffs) - 1u))) & maskOffs;
+            bits >>= bitcntOffs;
+            stateMLen = ((entryMLen >> 22u) + (bits & ((1u << bitcntMLen) - 1u))) & maskMLen;
+            bits >>= bitcntMLen;
+            stateLLen = ((entryLLen >> 22u) + bits) & maskLLen;
+        }
+
+        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword0(srt.ArenaTopDwords, seqIdx)] = zstdgpu_SeqPackDword0(llen, mlen);
+        srt.inoutDecompressedLiterals_Seqs[zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, seqIdx)] = zstdgpu_SeqPackDword1(mlen, offs);
+        if (0 != zstdgpu_DecodeSeqRepeatOffsetEncoded(offs))
+            encodedEnd = seqIdx + 1u;
+    }
+}
+
+/**
+ *  Decodes one sequence stream per group, which must be a single wave, from LL/OF/ML decode tables the group
+ *  builds in LDS from FseProbs, so no decode table is kept in memory.
+ *
+ *  A long stream is split into up to one segment per lane, each decoded by its own lane. A segment's first
+ *  sequence needs the bit position and FSE states the stream reaches there, so the wave first walks the stream
+ *  to each segment start. A walk step needs only the bits each table reads, which the table entries carry,
+ *  and the state bits, so it skips the extra-bit payload the decode reads. Each lane then decodes its segment
+ *  from the repeat offsets a block starts with, and the lanes rebase the repeat-encoded offsets they stored on
+ *  the offsets the segment actually starts with, which compose from the preceding segments' final offsets.
+ */
+ZSTDGPU_WARN_PUSH_MSVC()
+ZSTDGPU_WARN_STOP_MSVC(6262) /**< CPU reference path emulates shader LDS with an intentionally large local array. */
+static void zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                                              uint32_t groupId,
+                                                              uint32_t threadId,
+                                                              uint32_t tgSize)
+{
+    const uint32_t seqStreamIdx = groupId;
+    const uint32_t seqStreamCnt = srt.inCounters[0].Seq_Streams;
+
+    // Both conditions are uniform across the group, so it returns before any wave operation or barrier.
+    if (seqStreamIdx >= seqStreamCnt)
+        return;
+
+    if (0 != zstdgpu_DecompressSequences_HandleEmptyStream(srt, seqStreamIdx, seqStreamCnt))
+        return;
+
+    #include "zstdgpu_lds_decl_base.h"
+    ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_FSE_SEG_LDS(0, DecompressSequences_LdsFseSeg);
+    #include "zstdgpu_lds_decl_undef.h"
+
+    ZSTDGPU_UNUSED(threadId);
+    const uint32_t laneCnt = tgSize;
+    const uint32_t laneIdx = WaveGetLaneIndex();
+
+    const zstdgpu_SeqStreamInfo seqRef = zstdgpu_LoadSeqStreamInfo(srt, seqStreamIdx);
+
+    // The builds share the scratch, so each one must finish before the next starts.
+    zstdgpu_FseTable_Build(srt, seqRef.fseLLen, 0, GS_FseTableLLen, GS_FseTableBuild, laneIdx, laneCnt, true, 0);
+    GroupMemoryBarrierWithGroupSync();
+    zstdgpu_FseTable_Build(srt, seqRef.fseOffs, 0, GS_FseTableOffs, GS_FseTableBuild, laneIdx, laneCnt, true, 1);
+    GroupMemoryBarrierWithGroupSync();
+    zstdgpu_FseTable_Build(srt, seqRef.fseMLen, 0, GS_FseTableMLen, GS_FseTableBuild, laneIdx, laneCnt, true, 2);
+    GroupMemoryBarrierWithGroupSync();
+
+    // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
+    const uint32_t literalSize = srt.inoutBlockSizePrefix[seqRef.blockId];
+    const zstdgpu_OffsetAndSize dst = zstdgpu_GetSequenceStartAndCount(srt, seqStreamIdx, seqStreamCnt);
+    const uint32_t seqCnt = dst.size;
+    const uint32_t streamEnd = dst.offs + seqCnt;
+
+    const uint32_t accuracyLLen = srt.inFseInfos[seqRef.fseLLen].fseProbCountAndAccuracyLog2 >> 8;
+    const uint32_t accuracyOffs = srt.inFseInfos[seqRef.fseOffs].fseProbCountAndAccuracyLog2 >> 8;
+    const uint32_t accuracyMLen = srt.inFseInfos[seqRef.fseMLen].fseProbCountAndAccuracyLog2 >> 8;
+    // A state always falls inside its table; the masks only keep a malformed stream inside LDS.
+    const uint32_t maskLLen = (1u << accuracyLLen) - 1u;
+    const uint32_t maskOffs = (1u << accuracyOffs) - 1u;
+    const uint32_t maskMLen = (1u << accuracyMLen) - 1u;
+
+    zstdgpu_Backward_BitBuffer_V0 bitBuffer;
+    zstdgpu_Backward_BitBuffer_V0_InitWithSegment(bitBuffer, srt.inCompressedData, seqRef.src);
+    zstdgpu_Backward_BitBuffer_V0_Refill(bitBuffer, accuracyLLen + accuracyOffs + accuracyMLen);
+    const uint32_t initLLen = zstdgpu_Backward_BitBuffer_V0_GetNoRefill(bitBuffer, accuracyLLen);
+    const uint32_t initOffs = zstdgpu_Backward_BitBuffer_V0_GetNoRefill(bitBuffer, accuracyOffs);
+    const uint32_t initMLen = zstdgpu_Backward_BitBuffer_V0_GetNoRefill(bitBuffer, accuracyMLen);
+
+    uint32_t segCnt = laneCnt;
+    while (segCnt > 1u && seqCnt < segCnt * kzstdgpu_DecompressSequences_LdsFseSeg_MinSeqPerSegment)
+        segCnt >>= 1u;
+    if (segCnt < kzstdgpu_DecompressSequences_LdsFseSeg_MinSegmentCount)
+        segCnt = 1u;
+
+    // Bit positions count from bit 0 of the dword holding the stream's first byte, so the walk addresses
+    // dwords directly; they are a bit buffer's `BitPos` plus `bitcntLast`.
+    const uint32_t bitcntLast = bitBuffer.bitcntLast;
+    const uint32_t streamBitPos = zstdgpu_Backward_BitBuffer_V0_BitPos(bitBuffer);
+
+    uint32_t segBitPos = streamBitPos + bitcntLast;
+    uint32_t segLLen = initLLen;
+    uint32_t segOffs = initOffs;
+    uint32_t segMLen = initMLen;
+    if (segCnt > 1u)
+    {
+        // The walk never reaches the stream's last sequence, so every step updates the states. It reads each
+        // step's state bits through a window of two dwords, and loads the dword below the window ahead of time,
+        // which is all a step needs when the window moves down by one dword, by far the most common move.
+        const uint32_t baseByteOffset = bitBuffer.baseByteOffset;
+        const uint32_t lastDword = (((seqRef.src.offs + seqRef.src.size - 1u) & ~3u) - baseByteOffset) >> 2u;
+        uint32_t bitPos = segBitPos;
+        uint32_t walkLLen = initLLen;
+        uint32_t walkOffs = initOffs;
+        uint32_t walkMLen = initMLen;
+        uint32_t windowDword = bitPos >> 5u;
+        uint32_t windowLo = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + windowDword * 4u);
+        uint32_t windowHi = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + zstdgpu_MinU32(windowDword + 1u, lastDword) * 4u);
+        uint32_t windowBelow = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + (zstdgpu_MaxU32(windowDword, 1u) - 1u) * 4u);
+        uint32_t seqIdx = 0;
+        for (uint32_t segIdx = 1u; segIdx < segCnt; ++segIdx)
+        {
+            const uint32_t segSeqBeg = (seqCnt * segIdx) / segCnt;
+            for (; seqIdx < segSeqBeg; ++seqIdx)
+            {
+                const uint32_t entryLLen = zstdgpu_LdsLoadU32(GS_FseTableLLen + walkLLen);
+                const uint32_t entryOffs = zstdgpu_LdsLoadU32(GS_FseTableOffs + walkOffs);
+                const uint32_t entryMLen = zstdgpu_LdsLoadU32(GS_FseTableMLen + walkMLen);
+                const uint32_t span = ((entryLLen + entryOffs + entryMLen) >> 8u) & 0xffu;
+                bitPos = zstdgpu_MaxU32(bitPos, span) - span;
+
+                const uint32_t dword = bitPos >> 5u;
+                if (dword != windowDword)
+                {
+                    if (dword + 1u == windowDword)
+                    {
+                        windowHi = windowLo;
+                        windowLo = windowBelow;
+                    }
+                    else
+                    {
+                        windowHi = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + (dword + 1u) * 4u);
+                        windowLo = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + dword * 4u);
+                    }
+                    windowBelow = zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, baseByteOffset + (zstdgpu_MaxU32(dword, 1u) - 1u) * 4u);
+                    windowDword = dword;
+                }
+                const uint32_t shift = bitPos & 31u;
+                uint32_t bits = (windowLo >> shift) | ((windowHi << 1u) << (31u - shift));
+
+                const uint32_t bitcntLLen = (entryLLen >> 17u) & 31u;
+                const uint32_t bitcntOffs = (entryOffs >> 17u) & 31u;
+                const uint32_t bitcntMLen = (entryMLen >> 17u) & 31u;
+                walkOffs = ((entryOffs >> 22u) + (bits & ((1u << bitcntOffs) - 1u))) & maskOffs;
+                bits >>= bitcntOffs;
+                walkMLen = ((entryMLen >> 22u) + (bits & ((1u << bitcntMLen) - 1u))) & maskMLen;
+                bits >>= bitcntMLen;
+                walkLLen = ((entryLLen >> 22u) + (bits & ((1u << bitcntLLen) - 1u))) & maskLLen;
+            }
+            if (laneIdx == segIdx)
+            {
+                segBitPos = bitPos;
+                segLLen = walkLLen;
+                segOffs = walkOffs;
+                segMLen = walkMLen;
+            }
+        }
+    }
+
+    const bool segActive = laneIdx < segCnt;
+    const uint32_t segSeqBeg = dst.offs + (seqCnt * laneIdx) / segCnt;
+    const uint32_t segSeqEnd = dst.offs + (seqCnt * (laneIdx + 1u)) / segCnt;
+
+    uint32_t endBitPos = 0;
+    uint32_t endLLen = segLLen;
+    uint32_t endOffs = segOffs;
+    uint32_t endMLen = segMLen;
+    uint32_t end1, end2, end3;
+    zstdgpu_SequenceOffsets_Init(end1, end2, end3);
+    uint32_t segTotalMLen = 0;
+    uint32_t segEncodedEnd = segSeqBeg;
+    if (segActive)
+    {
+        zstdgpu_Backward_BitBuffer_V0 segBits = bitBuffer;
+        if (0u != laneIdx)
+        {
+            const uint32_t segStreamBitPos = zstdgpu_MinU32(zstdgpu_MaxU32(segBitPos, bitcntLast) - bitcntLast, streamBitPos);
+            zstdgpu_Backward_BitBuffer_V0_InitAtBitPos(segBits, srt.inCompressedData, seqRef.src, segStreamBitPos);
+        }
+        zstdgpu_LdsFseSeg_DecodeRange(srt, segBits, endLLen, endOffs, endMLen, end1, end2, end3, segTotalMLen, segEncodedEnd,
+                                      GS_FseTableLLen, GS_FseTableOffs, GS_FseTableMLen, maskLLen, maskOffs, maskMLen,
+                                      segSeqBeg, segSeqEnd, streamEnd);
+        endBitPos = zstdgpu_Backward_BitBuffer_V0_BitPos(segBits) + bitcntLast;
+    }
+
+    if (segCnt > 1u)
+    {
+        // Each segment must start where the walk says the previous one ends. That holds for any well-formed
+        // stream; a malformed one may break it, and is then decoded serially like the other kernels do.
+        bool mismatch = false;
+        for (uint32_t segIdx = 1u; segIdx < segCnt; ++segIdx)
+        {
+            const uint32_t prevBitPos = WaveReadLaneAt(endBitPos, segIdx - 1u);
+            const uint32_t prevLLen = WaveReadLaneAt(endLLen, segIdx - 1u);
+            const uint32_t prevOffs = WaveReadLaneAt(endOffs, segIdx - 1u);
+            const uint32_t prevMLen = WaveReadLaneAt(endMLen, segIdx - 1u);
+            if (laneIdx == segIdx)
+                mismatch = prevBitPos != segBitPos || prevLLen != segLLen || prevOffs != segOffs || prevMLen != segMLen;
+        }
+        if (WaveActiveAnyTrue(mismatch))
+        {
+            // The serial decode overwrites the segments' records.
+            DeviceMemoryBarrier();
+            if (0u == laneIdx)
+            {
+                uint32_t stateLLen = initLLen;
+                uint32_t stateOffs = initOffs;
+                uint32_t stateMLen = initMLen;
+                uint32_t offset1, offset2, offset3;
+                zstdgpu_SequenceOffsets_Init(offset1, offset2, offset3);
+                uint32_t totalMLen = 0;
+                uint32_t encodedEnd = dst.offs;
+                zstdgpu_LdsFseSeg_DecodeRange(srt, bitBuffer, stateLLen, stateOffs, stateMLen, offset1, offset2, offset3, totalMLen, encodedEnd,
+                                              GS_FseTableLLen, GS_FseTableOffs, GS_FseTableMLen, maskLLen, maskOffs, maskMLen,
+                                              dst.offs, streamEnd, streamEnd);
+                srt.inoutBlockSizePrefix[seqRef.blockId] = totalMLen + literalSize;
+                srt.inoutPerSeqStreamFinalOffset1[seqStreamIdx] = offset1;
+                srt.inoutPerSeqStreamFinalOffset2[seqStreamIdx] = offset2;
+                srt.inoutPerSeqStreamFinalOffset3[seqStreamIdx] = offset3;
+            }
+            return;
+        }
+    }
+
+    // A segment starts with the offsets the previous one ends with: its own final offsets resolved against
+    // the offsets it started with.
+    uint32_t start1, start2, start3;
+    zstdgpu_SequenceOffsets_Init(start1, start2, start3);
+    uint32_t final1 = start1;
+    uint32_t final2 = start2;
+    uint32_t final3 = start3;
+    for (uint32_t segIdx = 0; segIdx < segCnt; ++segIdx)
+    {
+        const uint32_t segEnd1 = WaveReadLaneAt(end1, segIdx);
+        const uint32_t segEnd2 = WaveReadLaneAt(end2, segIdx);
+        const uint32_t segEnd3 = WaveReadLaneAt(end3, segIdx);
+        const uint32_t next1 = zstdgpu_LdsFseSeg_ApplyStartOffsets(segEnd1, final1, final2, final3);
+        const uint32_t next2 = zstdgpu_LdsFseSeg_ApplyStartOffsets(segEnd2, final1, final2, final3);
+        const uint32_t next3 = zstdgpu_LdsFseSeg_ApplyStartOffsets(segEnd3, final1, final2, final3);
+        final1 = next1;
+        final2 = next2;
+        final3 = next3;
+        if (laneIdx == segIdx + 1u)
+        {
+            start1 = final1;
+            start2 = final2;
+            start3 = final3;
+        }
+    }
+
+    // The first segment starts the block, so only the later ones rebase their repeat-encoded offsets.
+    if (segActive && 0u != laneIdx)
+    {
+        for (uint32_t seqIdx = segSeqBeg; seqIdx < segEncodedEnd; ++seqIdx)
+        {
+            const uint32_t dword1 = zstdgpu_SeqRecordDword1(srt.ArenaTopDwords, seqIdx);
+            const uint32_t record1 = srt.inoutDecompressedLiterals_Seqs[dword1];
+            const uint32_t offs = zstdgpu_SeqUnpackOffs(record1);
+            if (0 != zstdgpu_DecodeSeqRepeatOffsetEncoded(offs))
+                srt.inoutDecompressedLiterals_Seqs[dword1] = zstdgpu_SeqReplaceOffs(record1, zstdgpu_DecodeSeqRepeatOffsetAndApplyPreviousOffsets(offs, start1, start2, start3));
+        }
+    }
+
+    const uint32_t totalMLen = WaveActiveSum(segTotalMLen);
+    if (0u == laneIdx)
+    {
+        // NOTE(pamartis): update block size adding `totalMLen` bytes on top
+        srt.inoutBlockSizePrefix[seqRef.blockId] = totalMLen + literalSize;
+        srt.inoutPerSeqStreamFinalOffset1[seqStreamIdx] = final1;
+        srt.inoutPerSeqStreamFinalOffset2[seqStreamIdx] = final2;
+        srt.inoutPerSeqStreamFinalOffset3[seqStreamIdx] = final3;
+    }
+}
+ZSTDGPU_WARN_POP_MSVC()
 
 static void zstdgpu_ShaderEntry_FinaliseSequenceOffsets(ZSTDGPU_PARAM_INOUT(zstdgpu_FinaliseSequenceOffsets_SRT) srt, uint32_t threadId)
 {

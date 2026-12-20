@@ -83,6 +83,7 @@ ZSTDGPU_WARN_POP_MSVC()
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad128.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad64.h"
 #include "ZstdGpuDecompressSequences_SingleStream_ScalarFseLoad32.h"
+#include "ZstdGpuDecompressSequences_LdsFseSeg32.h"
 #include "ZstdGpuExecuteSequences128.h"
 #include "ZstdGpuExecuteSequences64.h"
 #include "ZstdGpuExecuteSequences32.h"
@@ -607,6 +608,7 @@ static uint32_t zstdgpu_Count_SRTs_Stage(uint32_t stageIndex)
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences)")    \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems, L"Decompress Sequences (Multi-Stream, Threads Per Stream=4, LDS Out Cache= 32 Sequences, Persisted FSE Tables)") \
     ZSTDGPU_KERNEL(DecompressSequences_MultiStream_2_LdsOutCache_32 ,   L"Decompress Sequences (Multi-Stream, Threads Per Stream=2, LDS Out Cache= 32 Sequences)")    \
+    ZSTDGPU_KERNEL(DecompressSequences_LdsFseSeg32                  ,   L"Decompress Sequences (Single-Stream, LDS FSE Tables, Segmented, TG Size= 32)")    \
     ZSTDGPU_KERNEL(ExecuteSequences128                              ,   L"Execute Sequences 128")                                               \
     ZSTDGPU_KERNEL(ExecuteSequences64                               ,   L"Execute Sequences 64")                                                \
     ZSTDGPU_KERNEL(ExecuteSequences32                               ,   L"Execute Sequences 32")                                                \
@@ -777,6 +779,8 @@ struct zstdgpu_PersistentContextImpl
     #undef ZSTDGPU_KERNEL
     uint32_t                DecompressLiterals_StreamsPerGroup;
     uint32_t                DecompressSequences_StreamsPerGroup;
+    // The [Decompress Sequences] kernel builds the LL/OF/ML decode tables in LDS, so none are persisted.
+    bool                    DecompressSequences_BuildsSeqTables;
     uint32_t                DecompressSequences_FseArenaStreamCapacity;
     // Arena-backed [Decompress Sequences] kernel for batches beyond the FSE arena capacity; the default kernel
     // reads the FSE tables of every compressed block. NULL on adapters without an FSE arena (zero capacity).
@@ -831,6 +835,7 @@ struct zstdgpu_PerRequestContextImpl
 
     uint32_t                DecompressLiterals_StreamsPerGroup;
     uint32_t                DecompressSequences_StreamsPerGroup;
+    bool                    DecompressSequences_BuildsSeqTables;
     uint32_t                DecompressSequences_FseArenaStreamCapacity;
     d3d12aid_ComputeRsPs    DecompressSequencesFseArena;
     ID3D12CommandSignature *DecompressSequencesFseArena_CmdSig;
@@ -1009,6 +1014,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
         const zstdgpu_CompiledShader *shaderPrefixSumInclusive = ZSTDGPU_KERNEL_GET(PrefixSumInclusive);
 
         context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals;
+        context->DecompressSequences_BuildsSeqTables = false;
         context->DecompressSequences_FseArenaStreamCapacity = 0;
         context->DecompressSequencesFseArena_StreamsPerGroup = 0;
 #if defined(_GAMING_XBOX)
@@ -1046,32 +1052,21 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePersistentContext(zstdgpu_PersistentContext *
             // The fused literal kernel decodes fewer streams per group on AMD PC parts; the
             // width is a runtime root constant, so no per-vendor shader variant is needed.
             context->DecompressLiterals_StreamsPerGroup = kzstdgpu_StreamsPerGroup_DecompressLiterals_AMD;
-            ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_SingleStream_ScalarFseLoad32);
+            // Builds each stream's sequence tables in LDS, so no batch keeps per-block tables in memory and
+            // the FSE arena is not needed.
+            ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_LdsFseSeg32);
             context->DecompressSequences_StreamsPerGroup = 1;
-            // Batches with more compressed blocks than the FSE arena holds switch to the arena-backed multi-stream
-            // kernel, which bounds their FSE table memory and outpaces the single-stream kernel at that size.
-            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_4_LdsOutCache_32);
-            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
-            context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
+            context->DecompressSequences_BuildsSeqTables = true;
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }
         else if (desc.VendorId == 0x10de)
         {
             // Nvidia
-            // NOTE(pamartis): Enable multi-stream variant by default. This variant outperforms single-stream
-            // variant in cases when the number of sequence streams large enough so GPU becomes fully saturated
-            // with threadgroups/waves running single-stream shader. On the other side, because single-stream
-            // variant waves/threadgroups are shorter individually, workloads not saturating GPU would perform
-            // faster with single-stream variant and multi-stream version would be a pessimisation.
-            //
-            // But we choose "throughput" maximising kernel.
-            ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_MultiStream_4_LdsOutCache_32_FseElems);
-            context->DecompressSequences_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
-            // Batches with more compressed blocks than the FSE arena holds switch to the arena-backed kernel,
-            // which bounds their FSE table memory.
-            ZSTDGPU_KERNEL_MAP(DecompressSequencesFseArena, DecompressSequences_MultiStream_4_LdsOutCache_32);
-            context->DecompressSequencesFseArena_StreamsPerGroup = kzstdgpu_TgSizeX_DecompressSequences / 4u;
-            context->DecompressSequences_FseArenaStreamCapacity = zstdgpu_ComputeFseArenaStreamCapacity(featureOptions1.TotalLaneCount, context->DecompressSequencesFseArena_StreamsPerGroup);
+            // Builds each stream's sequence tables in LDS, so no batch keeps per-block tables in memory and
+            // the FSE arena is not needed.
+            ZSTDGPU_KERNEL_MAP(DecompressSequences, DecompressSequences_LdsFseSeg32);
+            context->DecompressSequences_StreamsPerGroup = 1;
+            context->DecompressSequences_BuildsSeqTables = true;
 
             ZSTDGPU_KERNEL_MAP(ExecuteSequences, ExecuteSequences64);
         }
@@ -1219,6 +1214,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_CreatePerRequestContext(zstdgpu_PerRequestContext *
         #undef ZSTDGPU_KERNEL
         context->DecompressLiterals_StreamsPerGroup = persistentContext->DecompressLiterals_StreamsPerGroup;
         context->DecompressSequences_StreamsPerGroup = persistentContext->DecompressSequences_StreamsPerGroup;
+        context->DecompressSequences_BuildsSeqTables = persistentContext->DecompressSequences_BuildsSeqTables;
         context->DecompressSequences_FseArenaStreamCapacity = persistentContext->DecompressSequences_FseArenaStreamCapacity;
         context->DecompressSequencesFseArena = persistentContext->DecompressSequencesFseArena;
         context->DecompressSequencesFseArena_CmdSig = persistentContext->DecompressSequencesFseArena_CmdSig;
@@ -1909,7 +1905,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_GetGpuMemoryRequirement(uint64_t *outDefaultHeapByt
         {
             uint32_t cntRaw, cntRle, cntCmp;
             zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req));
+            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
 
         }
         else if (stageIndex == 2)
@@ -1962,7 +1958,7 @@ static void zstdgpu_GetAllStageGpuMemoryRequirementInternal(uint64_t *outDefault
     zstdgpu_ResourceInfo_Stage_0_Init(&req->resInfo, req->zstdFrameCount, req->zstdCompressedFramesByteCount, zstdgpu_HasFlag(req->setupFlags, kzstdgpu_SetupFlags_InputsGpuMemory) ? 1u : 0u);
 
     zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-    zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req));
+    zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
 
     zstdgpu_RecomputeAndRetrieveBlockInfoConstants(&cntLit, &cntSeq, &arenaBytes, req);
     zstdgpu_ResourceInfo_Stage_2_Init(&req->resInfo, cntLit, cntSeq, arenaBytes, req->zstdUncompressedFramesByteCount, req->zstdUncompressedFrameCount);
@@ -2241,7 +2237,8 @@ static uint32_t zstdgpu_SessionComputeSizing(zstdgpu_SessionSizing *out, const z
     // The caller's buffers take no scratch; their views are sized per batch.
     zstdgpu_ResourceInfo_Stage_0_Init(info, maxFramesPerBatch, 4u, /* externalData */ 1u);
     zstdgpu_ResourceInfo_Stage_1_Init(info, out->blockSlots, out->blockSlots, out->blockSlots,
-                                      zstdgpu_PartialFseArenaStreamCapacity(persistent->DecompressSequences_FseArenaStreamCapacity, out->blockSlots));
+                                      zstdgpu_PartialFseArenaStreamCapacity(persistent->DecompressSequences_FseArenaStreamCapacity, out->blockSlots),
+                                      persistent->DecompressSequences_BuildsSeqTables);
     zstdgpu_ResourceInfo_Stage_2_Init(info, cntLit, cntSeq, arenaBytes, 4u, maxFramesPerBatch);
 
     if (!zstdgpu_ResourceInfo_SizesAreExact(info))
@@ -2760,7 +2757,7 @@ ZSTDGPU_ENUM(Status) zstdgpu_SubmitWithInternalMemory(zstdgpu_PerRequestContext 
         {
             uint32_t cntRaw, cntRle, cntCmp;
             zstdgpu_RecomputeAndRetrieveFrameInfoConstants(&cntRaw, &cntRle, &cntCmp, req);
-            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req));
+            zstdgpu_ResourceInfo_Stage_1_Init(&req->resInfo, cntRaw, cntRle, cntCmp, zstdgpu_GetBatchFseArenaStreamCapacity(req), req->DecompressSequences_BuildsSeqTables);
         }
         else if (stageIndex == 2)
         {
@@ -4205,8 +4202,8 @@ void zstdgpu_SubmitStage2(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
             zstdgpu_DispatchIndirect(cmdList, InitFseTable, FseHufW);
             PIXEndEvent(cmdList);
 
-            // [Decompress Sequences] builds its own sequence tables in the FSE arena.
-            if (0 == zstdgpu_GetBatchFseArenaStreamCapacity(req))
+            // [Decompress Sequences] builds its own sequence tables in the FSE arena or in LDS.
+            if (0 == zstdgpu_GetBatchFseArenaStreamCapacity(req) && !req->DecompressSequences_BuildsSeqTables)
             {
                 PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"FSEs for Literal Lengths");
                 cmdList->SetComputeRoot32BitConstant(kzstdgpu_SrtConstsRootSlot_InitFseTable, 1u /* LLen */, 2);

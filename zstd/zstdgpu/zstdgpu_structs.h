@@ -736,6 +736,7 @@ typedef struct uint32_t4
     uint32_t x, y, z, w;
 } uint32_t4;
 static inline void GroupMemoryBarrierWithGroupSync(void) { }
+static inline void DeviceMemoryBarrier(void) { }
 static inline void DeviceMemoryBarrierWithGroupSync(void) { }
 static inline void AllMemoryBarrierWithGroupSync(void) { }
 static inline bool WaveIsFirstLane(void) { return true; }
@@ -1482,6 +1483,59 @@ static inline void zstdgpu_Backward_BitBuffer_V0_Pop(ZSTDGPU_PARAM_INOUT(zstdgpu
 }
 
 ZSTDGPU_BITBUF_DEFINE_STANDARD_METHODS(Backward_BitBuffer_V0)
+
+/** The number of stream bits not consumed yet. It does not change on `Refill`. */
+static inline uint32_t zstdgpu_Backward_BitBuffer_V0_BitPos(ZSTDGPU_PARAM_IN(zstdgpu_Backward_BitBuffer_V0) inBuffer)
+{
+    return inBuffer.hadlastrefill ? inBuffer.bitcnt
+                                  : inBuffer.bitcnt + (inBuffer.lastByteOffset - inBuffer.baseByteOffset) * 8u - inBuffer.bitcntLast;
+}
+
+/**
+ *  Positions a bit buffer over `segment` as if all but its lowest `bitPos` stream bits had been consumed. `bitPos`
+ *  must not exceed the stream bits below the end marker, which is what `zstdgpu_Backward_BitBuffer_V0_BitPos`
+ *  returns right after `zstdgpu_Backward_BitBuffer_V0_InitWithSegment`.
+ */
+static inline void zstdgpu_Backward_BitBuffer_V0_InitAtBitPos(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) outBuffer,
+                                                             ZSTDGPU_RO_RAW_BUFFER(uint32_t) buffer,
+                                                             ZSTDGPU_PARAM_IN(zstdgpu_OffsetAndSize) segment,
+                                                             uint32_t bitPos)
+{
+    const uint32_t baseByteOffset = segment.offs & ~3u;
+    const uint32_t bitcntLast = (segment.offs & 3u) << 3u;
+
+    outBuffer.buffer = buffer;
+    outBuffer.bitcntLast = bitcntLast;
+    outBuffer.baseByteOffset = baseByteOffset;
+    if (0 == bitPos)
+    {
+        outBuffer.bitbuf = 0;
+        outBuffer.bitcnt = 0;
+        outBuffer.lastByteOffset = baseByteOffset;
+        outBuffer.hadlastrefill = true;
+        return;
+    }
+
+    // The highest unconsumed bit, counted from bit 0 of the dword holding the first stream byte.
+    const uint32_t topBit = bitPos + bitcntLast - 1u;
+    const uint32_t topDword = topBit >> 5u;
+    const uint32_t bitcnt = (topBit & 31u) + 1u;
+    const uint32_t lastByteOffset = baseByteOffset + topDword * 4u;
+    const uint32_t bitbuf = zstdgpu_ByteOffsetLoadU32(buffer, lastByteOffset) & (~0u >> (32u - bitcnt));
+
+    outBuffer.lastByteOffset = lastByteOffset;
+    outBuffer.hadlastrefill = 0 == topDword;
+    if (0 == topDword)
+    {
+        outBuffer.bitbuf = (uint64_t)(bitbuf >> bitcntLast);
+        outBuffer.bitcnt = bitcnt - bitcntLast;
+    }
+    else
+    {
+        outBuffer.bitbuf = (uint64_t)bitbuf;
+        outBuffer.bitcnt = bitcnt;
+    }
+}
 
 static inline void zstdgpu_Backward_BitBuffer_V0_Refill_Huffman(ZSTDGPU_PARAM_INOUT(zstdgpu_Backward_BitBuffer_V0) inoutBuffer, uint32_t bitcnt, uint32_t extrabits)
 {

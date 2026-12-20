@@ -668,14 +668,26 @@ static void zstdgpu_Test_DecompressSequences(zstdgpu_ResourceDataCpu & cpuRes, z
                 cpuRes.BlockSizePrefix[dstBlockIndex] = cpuRes.BlocksRLERefs[i].size;;
             }
 
-            // Sequence tables are rebuilt from the FSE seeds into the CPU-side arena, because GPU `FseElems` does not
-            // hold them for batches that decoded with the FSE arena.
-            srt.inoutFseArena = cpuRes.FseArena;
-            srt.fseArenaStreamCount = zstdgpu_FseArena_StreamCount(cpuRes.Counters->Blocks_CMP, kzstdgpu_FseArena_MinStreamCapacity);
-            memset(cpuRes.FseArena, 0, zstdgpu_FseArena_HeaderDwCount(srt.fseArenaStreamCount) * sizeof(uint32_t));
-            for (uint32_t i = 0; i < gpuReadbackRes.Counters->Seq_Streams; ++i)
+            if (NULL == gpuReadbackRes.FseProbs)
             {
-                zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(srt, /* groupId */ i, /* threadId */ 0, /* tgSize */ 1, /* streamsPerGroup */ 1, /* cacheDwordsPerStream */ 64);
+                // The library's sequence kernel parsed the LL/OF/ML headers itself, so the read-back FseInfos entries
+                // of FSE-compressed tables hold header offsets: replay that kernel, which builds its tables in LDS.
+                for (uint32_t i = 0; i < gpuReadbackRes.Counters->Seq_Streams; ++i)
+                {
+                    zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg(srt, /* groupId */ i, /* threadId */ 0, /* tgSize */ 1);
+                }
+            }
+            else
+            {
+                // Sequence tables are rebuilt from the FSE seeds into the CPU-side arena, because GPU `FseElems` does not
+                // hold them for batches that decoded with the FSE arena.
+                srt.inoutFseArena = cpuRes.FseArena;
+                srt.fseArenaStreamCount = zstdgpu_FseArena_StreamCount(cpuRes.Counters->Blocks_CMP, kzstdgpu_FseArena_MinStreamCapacity);
+                memset(cpuRes.FseArena, 0, zstdgpu_FseArena_HeaderDwCount(srt.fseArenaStreamCount) * sizeof(uint32_t));
+                for (uint32_t i = 0; i < gpuReadbackRes.Counters->Seq_Streams; ++i)
+                {
+                    zstdgpu_ShaderEntry_DecompressSequences_MultiStream_LdsOutCache(srt, /* groupId */ i, /* threadId */ 0, /* tgSize */ 1, /* streamsPerGroup */ 1, /* cacheDwordsPerStream */ 64);
+                }
             }
             // Compute prefix sum of block sizes
             const uint32_t allBlockCount = cpuRes.Counters->Blocks_CMP
@@ -825,7 +837,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
     #define CNTRS(name) zstdCpu.Counters->name
     {
         zstdgpu_InitResources_SRT srt = {};
-        zstdgpu_Srt_Fill(srt, zstdCpu, /* initResourcesStage, 0 means -- right before 1st "parse frames" (for counting) */0);
+        zstdgpu_Srt_Fill(srt, zstdCpu, /* initResourcesStage, 0 means -- right before 1st "parse frames" (for counting) */0, /* fseHeadersInKernel */ 0u);
         zstdgpu_ShaderEntry_InitResources(srt, 0);
     }
 
@@ -907,7 +919,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
 
     {
         zstdgpu_InitResources_SRT srt = {};
-        zstdgpu_Srt_Fill(srt, zstdCpu, /* initResourcesStage, 1 - means right before "parse compressed blocks" */1);
+        zstdgpu_Srt_Fill(srt, zstdCpu, /* initResourcesStage, 1 - means right before "parse compressed blocks" */1, /* fseHeadersInKernel */ 0u);
         zstdgpu_ShaderEntry_InitResources(srt, 0);
 
     }
@@ -932,7 +944,7 @@ static void zstdgpu_Validate_GpuDecompressOnCpu(zstdgpu_ResourceDataCpu & zstdCp
     // Parse Compressed Blocks on CPU with the same code we use on GPU
     {
         zstdgpu_ParseCompressedBlocks_SRT srt;
-        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount, /* hufWeightsInKernel */ 0u);
+        zstdgpu_Srt_Fill(srt, zstdCpu, /* tgOffset */0, /* workItemCount */zstdCmpBlockCount, zstdInfo.CompressedData_ByteSize, zstdFrameCount, /* hufWeightsInKernel */ 0u, /* fseHeadersInKernel */ 0u);
         zstdgpu_Srt_FillInline(srt, srt.workItemCount);
 
         for (uint32_t i = 0; i < zstdCmpBlockCount; ++i)

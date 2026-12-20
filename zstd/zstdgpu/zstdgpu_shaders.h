@@ -1063,6 +1063,10 @@ static void zstdgpu_ShaderEntry_InitResources(ZSTDGPU_PARAM_INOUT(zstdgpu_InitRe
         srt.inoutFseInfos[i] = rleInfo;
     }
 
+    // [Decompress Sequences] keeps its own copy of the default probabilities, and FseProbs has no room for them.
+    if (0 != srt.fseHeadersInKernel)
+        return;
+
     // The default LL, OF and ML probabilities go to the slots of the default tables (Huffman weights have none).
     uint32_t dstStart = zstdgpu_FseProbOffset(zstdgpu_ComputeFseIndexLLen(0, cmpBlockCnt), cmpBlockCnt);
     uint32_t srcStart = 0;
@@ -1089,12 +1093,15 @@ static void zstdgpu_ShaderEntry_InitResources(ZSTDGPU_PARAM_INOUT(zstdgpu_InitRe
     }
 }
 
+// Parses an FSE table description at `buffer` and leaves it byte-aligned past the description. With `storeTable`
+// false, only advances `buffer`: neither the probabilities nor the table's FseInfos entry are written.
 static void zstdgpu_ParseFseHeader(ZSTDGPU_PARAM_INOUT(zstdgpu_Forward_BitBuffer) buffer,
                                    ZSTDGPU_RW_BUFFER(zstdgpu_FseInfo) outFseInfo,
                                    ZSTDGPU_RW_TYPED_BUFFER(int32_t, int16_t) outFseProb,
                                    uint32_t outFseTableIndex,
                                    uint32_t accuracyLog2Max,
-                                   uint32_t cmpBlockCount)
+                                   uint32_t cmpBlockCount,
+                                   bool storeTable)
 {
     const uint32_t outFseProbTableOffset = zstdgpu_FseProbOffset(outFseTableIndex, cmpBlockCount);
     const uint32_t symbolCap = zstdgpu_FseProbStride(outFseTableIndex, cmpBlockCount);
@@ -1153,9 +1160,11 @@ static void zstdgpu_ParseFseHeader(ZSTDGPU_PARAM_INOUT(zstdgpu_Forward_BitBuffer
         remain -= prob < 0 ? -prob : prob;
 
 #ifdef __hlsl_dx_compiler
-        outFseProb[outFseProbTableOffset + symbol] = prob;
+        if (storeTable)
+            outFseProb[outFseProbTableOffset + symbol] = prob;
 #else
-        outFseProb[outFseProbTableOffset + symbol] = (int16_t)prob;
+        if (storeTable)
+            outFseProb[outFseProbTableOffset + symbol] = (int16_t)prob;
 #endif
         symbol += 1;
 
@@ -1172,7 +1181,8 @@ static void zstdgpu_ParseFseHeader(ZSTDGPU_PARAM_INOUT(zstdgpu_Forward_BitBuffer
             {
                 for (uint32_t i = 0; i < repeat && symbol < symbolCap; ++i)
                 {
-                    outFseProb[outFseProbTableOffset + symbol] = 0;
+                    if (storeTable)
+                        outFseProb[outFseProbTableOffset + symbol] = 0;
                     symbol += 1;
                 }
                 if (repeat == 3)
@@ -1194,7 +1204,8 @@ static void zstdgpu_ParseFseHeader(ZSTDGPU_PARAM_INOUT(zstdgpu_Forward_BitBuffer
         // If the last symbol makes cumulated total go above 1 << Accuracy_Log, distribution is considered corrupted."
         ZSTDGPU_BREAK(); // Corruption
     }
-    outFseInfo[outFseTableIndex] = zstdgpu_CreateFseInfo(symbol, accuracyLog2);
+    if (storeTable)
+        outFseInfo[outFseTableIndex] = zstdgpu_CreateFseInfo(symbol, accuracyLog2);
 }
 
 #ifdef __hlsl_dx_compiler
@@ -1596,9 +1607,17 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
                         srt.compressedBlockCount                                            \
                     )
 
+                // With `fseHeadersInKernel`, [Decompress Sequences] parses LL/OF/ML headers itself, so the FseInfos
+                // entry records the header's byte offset in CompressedData instead; the header is still parsed here
+                // to find where the next one starts.
                 #define ALLOCATE_FSE_TABLE_INDEX(name)                                      \
                     ALLOCATE_FSE_TABLE_INDEX_NO_PARSE(name);                                \
-                    zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndex##name, kzstdgpu_FseProbMaxAccuracy_##name, srt.compressedBlockCount)
+                    if (0 != srt.fseHeadersInKernel)                                        \
+                    {                                                                       \
+                        srt.inoutFseInfos[fseTableIndex##name].fseProbCountAndAccuracyLog2 =\
+                            zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);                \
+                    }                                                                       \
+                    zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndex##name, kzstdgpu_FseProbMaxAccuracy_##name, srt.compressedBlockCount, 0 == srt.fseHeadersInKernel)
 
                 ALLOCATE_FSE_TABLE_INDEX_NO_PARSE(HufW);
 
@@ -1613,7 +1632,7 @@ static void zstdgpu_ShaderEntry_ParseCompressedBlocks(ZSTDGPU_PARAM_INOUT(zstdgp
                 }
                 else
                 {
-                    zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndexHufW, kzstdgpu_FseProbMaxAccuracy_HufW, srt.compressedBlockCount);
+                    zstdgpu_ParseFseHeader(buffer, srt.inoutFseInfos, srt.inoutFseProbs, fseTableIndexHufW, kzstdgpu_FseProbMaxAccuracy_HufW, srt.compressedBlockCount, true);
 
                     fseCompressedHuffmanWeights.offs = zstdgpu_Forward_BitBuffer_GetByteOffset(buffer);
                     fseCompressedHuffmanWeights.size = headerByte - (fseCompressedHuffmanWeights.offs - fseProbOffs);
@@ -4364,12 +4383,14 @@ static uint32_t zstdgpu_FseLds_PackEntry(uint32_t tableType, uint32_t symbol, ui
     return clamped | ((extra + bitcnt) << 8u) | (bitcnt << 17u) | (nextBase << 22u);
 }
 
-// Builds one LL/OF/ML decode table from its normalized distribution in FseProbs with the canonical zstd
-// construction, bit-identical to zstdgpu_ShaderEntry_InitFseTable. The calling wave builds the table
-// cooperatively in LDS. With `toLds` false, the table goes to the arena at `dst`, and `scratch` holds
-// `kzstdgpu_FseArena_BuildScratchDwCount` dwords; each run of consecutive table elements is one coalesced
-// store. With `toLds` true, the table goes to `ldsDst` as `zstdgpu_FseLds_PackEntry` entries of `tableType`,
-// the table itself holds the symbol spread, and `scratch` holds `2 * kzstdgpu_MaxCount_FseProbs` dwords.
+// Builds one LL/OF/ML decode table from its normalized distribution with the canonical zstd construction,
+// bit-identical to zstdgpu_ShaderEntry_InitFseTable. The calling wave builds the table cooperatively in LDS.
+// With `toLds` false, the distribution is read from FseProbs and FseInfos, the table goes to the arena at
+// `dst`, and `scratch` holds `kzstdgpu_FseArena_BuildScratchDwCount` dwords; each run of consecutive table
+// elements is one coalesced store. With `toLds` true, the distribution is the probabilities at `ldsProbs`,
+// described by `ldsInfo` the way an FseInfos entry describes them; the table goes to `ldsDst` as
+// `zstdgpu_FseLds_PackEntry` entries of `tableType`, the table itself holds the symbol spread, and `scratch`
+// holds `2 * kzstdgpu_MaxCount_FseProbs` dwords.
 static void zstdgpu_FseTable_Build(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
                                    uint32_t fseIdx,
                                    uint32_t dst,
@@ -4378,7 +4399,9 @@ static void zstdgpu_FseTable_Build(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequenc
                                    uint32_t laneIdx,
                                    uint32_t laneCnt,
                                    bool toLds,
-                                   uint32_t tableType)
+                                   uint32_t tableType,
+                                   zstdgpu_lds_uintptr_t ldsProbs,
+                                   uint32_t ldsInfo)
 {
     if (fseIdx < kzstdgpu_FseRleTableCount)
     {
@@ -4398,10 +4421,10 @@ static void zstdgpu_FseTable_Build(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequenc
     const zstdgpu_lds_uintptr_t positive   = toLds ? scratch : scratch + kzstdgpu_MaxCount_FseElems;
     const zstdgpu_lds_uintptr_t symbolNext = positive + kzstdgpu_MaxCount_FseProbs;
 
-    const uint32_t info         = srt.inFseInfos[fseIdx].fseProbCountAndAccuracyLog2;
+    const uint32_t info         = toLds ? ldsInfo : srt.inFseInfos[fseIdx].fseProbCountAndAccuracyLog2;
     const uint32_t accuracyLog2 = info >> 8u;
     const uint32_t frqCount     = zstdgpu_MinU32(info & 0xffu, kzstdgpu_MaxCount_FseProbs);
-    const uint32_t frqOffset    = zstdgpu_FseProbOffset(fseIdx, srt.inCounters[0].Blocks_CMP);
+    const uint32_t frqOffset    = toLds ? 0u : zstdgpu_FseProbOffset(fseIdx, srt.inCounters[0].Blocks_CMP);
     const uint32_t tblCount     = zstdgpu_MinU32(1u << accuracyLog2, kzstdgpu_MaxCount_FseElems);
     const uint32_t step         = (tblCount >> 1) + (tblCount >> 3) + 3;
     const uint32_t mask         = tblCount - 1;
@@ -4415,7 +4438,9 @@ static void zstdgpu_FseTable_Build(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequenc
     for (uint32_t symbolBase = 0; symbolBase < frqCount; symbolBase += laneCnt)
     {
         const uint32_t symbol = symbolBase + laneIdx;
-        const int32_t prob = symbol < frqCount ? (int32_t)srt.inFseProbs[frqOffset + symbol] : 0;
+        int32_t prob = 0;
+        if (symbol < frqCount)
+            prob = toLds ? (int32_t)zstdgpu_LdsLoadU32(ldsProbs + symbol) : (int32_t)srt.inFseProbs[frqOffset + symbol];
         const bool isLow = prob == -1;
         const bool isPositive = prob > 0;
         const uint32_t count = isPositive ? zstdgpu_MinU32((uint32_t)prob, tblCount) : 0u;
@@ -4502,7 +4527,7 @@ static void zstdgpu_FseArena_BuildTable(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSe
                                         uint32_t laneIdx,
                                         uint32_t laneCnt)
 {
-    zstdgpu_FseTable_Build(srt, fseIdx, dst, scratch, scratch, laneIdx, laneCnt, false, 0);
+    zstdgpu_FseTable_Build(srt, fseIdx, dst, scratch, scratch, laneIdx, laneCnt, false, 0, scratch, 0);
 }
 #endif
 
@@ -4823,19 +4848,67 @@ ZSTDGPU_WARN_POP_MSVC()
 #undef kzstdgpu_DecompressSequences_FseArena
 #endif
 
-// LDS of zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg: the stream's three decode tables, then the table
-// build's lists of positive-count symbols and of each symbol's next state.
+// LDS of zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg: the stream's three decode tables, the table build's
+// lists of positive-count symbols and of each symbol's next state, the OF probabilities and the LL/OF/ML table
+// descriptions (FseInfos entries). Before the builds, the LL table's region holds the raw header bytes and the
+// OF table's region holds the ML and LL probabilities.
 #define ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_FSE_SEG_LDS(base, size)                \
     ZSTDGPU_LDS_SIZE(size)                                                      \
     ZSTDGPU_LDS_BASE(base)                                                      \
     ZSTDGPU_LDS_REGION(FseTableLLen , kzstdgpu_FseElemMaxCount_LLen)            \
     ZSTDGPU_LDS_REGION(FseTableOffs , kzstdgpu_FseElemMaxCount_Offs)            \
     ZSTDGPU_LDS_REGION(FseTableMLen , kzstdgpu_FseElemMaxCount_MLen)            \
-    ZSTDGPU_LDS_REGION(FseTableBuild, 2u * kzstdgpu_MaxCount_FseProbs)
+    ZSTDGPU_LDS_REGION(FseTableBuild, 2u * kzstdgpu_MaxCount_FseProbs)          \
+    ZSTDGPU_LDS_REGION(FseProbsOffs , kzstdgpu_FseProbStride_Offs)              \
+    ZSTDGPU_LDS_REGION(FseInfos     , 4u)
 
 #include "zstdgpu_lds_decl_size.h"
 ZSTDGPU_DECOMPRESS_SEQUENCES_LDS_FSE_SEG_LDS(0, DecompressSequences_LdsFseSeg);
 #include "zstdgpu_lds_decl_undef.h"
+
+// Dwords of a stream's LL, OF or ML header copied to LDS: 128 bytes hold the longest valid header (about 80
+// bytes, for ML) at any byte alignment.
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_HeaderDwCount = 32u;
+// Where the ML and LL probabilities sit in the OF table's region until the OF table is built.
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_ProbsMLenOffset = 0u;
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_ProbsLLenOffset = 64u;
+// Header offsets that mark a table as RLE or as the default distribution.
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_TableRle = 0xffffffffu;
+static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_TableDefault = 0xfffffffeu;
+
+// The default LL, OF and ML distributions (zstd's predefined distributions), in that order.
+static const int32_t kzstdgpu_FseDefaultProbs[kzstdgpu_FseDefaultProbCount_LLen + kzstdgpu_FseDefaultProbCount_Offs + kzstdgpu_FseDefaultProbCount_MLen] =
+{
+    4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1,  1,  2,  2,
+    2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1,
+
+    1, 1, 1, 1, 1, 1, 2, 2, 2, 1,  1,  1,  1,  1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1,
+
+    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1,  1,  1,  1,  1,  1,  1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1,  1,  1,  1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1
+};
+
+// Returns the byte offset in CompressedData of the FSE header of a stream's table `fseIdx` of `tableType` (0 = LL,
+// 1 = OF, 2 = ML), or kzstdgpu_DecompressSequences_LdsFseSeg_TableRle/_TableDefault.
+static uint32_t zstdgpu_LdsFseSeg_HeaderOffset(ZSTDGPU_PARAM_INOUT(zstdgpu_DecompressSequences_SRT) srt,
+                                               uint32_t fseIdx,
+                                               uint32_t tableType,
+                                               uint32_t cmpBlockCount)
+{
+    if (fseIdx < kzstdgpu_FseRleTableCount)
+        return kzstdgpu_DecompressSequences_LdsFseSeg_TableRle;
+
+    const uint32_t defaultIdx = tableType == 0 ? zstdgpu_ComputeFseIndexLLen(0, cmpBlockCount)
+                              : (tableType == 1 ? zstdgpu_ComputeFseIndexOffs(0, cmpBlockCount)
+                                                : zstdgpu_ComputeFseIndexMLen(0, cmpBlockCount));
+    if (fseIdx == defaultIdx)
+        return kzstdgpu_DecompressSequences_LdsFseSeg_TableDefault;
+
+    // With `fseHeadersInKernel`, the FseInfos entry of an FSE-compressed table holds its header's byte offset.
+    return srt.inFseInfos[fseIdx].fseProbCountAndAccuracyLog2;
+}
 
 // A stream splits into at most one segment per lane, and only into segments of at least this many sequences.
 static const uint32_t kzstdgpu_DecompressSequences_LdsFseSeg_MinSeqPerSegment = 16u;
@@ -4906,7 +4979,9 @@ static void zstdgpu_LdsFseSeg_DecodeRange(ZSTDGPU_PARAM_INOUT(zstdgpu_Decompress
 
 /**
  *  Decodes one sequence stream per group, which must be a single wave, from LL/OF/ML decode tables the group
- *  builds in LDS from FseProbs, so no decode table is kept in memory.
+ *  builds in LDS, so no decode table or distribution is kept in memory. The group parses each FSE-compressed
+ *  table's header itself, from the byte offset [Parse Compressed Blocks] stores in its FseInfos entry
+ *  (`fseHeadersInKernel`), and takes default tables from kzstdgpu_FseDefaultProbs.
  *
  *  A long stream is split into up to one segment per lane, each decoded by its own lane. A segment's first
  *  sequence needs the bit position and FSE states the stream reaches there, so the wave first walks the stream
@@ -4942,12 +5017,79 @@ static void zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg(ZSTDGPU_PARAM_INOU
 
     const zstdgpu_SeqStreamInfo seqRef = zstdgpu_LoadSeqStreamInfo(srt, seqStreamIdx);
 
-    // The builds share the scratch, so each one must finish before the next starts.
-    zstdgpu_FseTable_Build(srt, seqRef.fseLLen, 0, GS_FseTableLLen, GS_FseTableBuild, laneIdx, laneCnt, true, 0);
+    const uint32_t cmpBlockCnt = srt.inCounters[0].Blocks_CMP;
+    const uint32_t hdrLLen = zstdgpu_LdsFseSeg_HeaderOffset(srt, seqRef.fseLLen, 0, cmpBlockCnt);
+    const uint32_t hdrOffs = zstdgpu_LdsFseSeg_HeaderOffset(srt, seqRef.fseOffs, 1, cmpBlockCnt);
+    const uint32_t hdrMLen = zstdgpu_LdsFseSeg_HeaderOffset(srt, seqRef.fseMLen, 2, cmpBlockCnt);
+
+    // Copy the dwords each FSE-compressed table's header starts in to the LL table's region. A header precedes
+    // the stream's bitstream, in its block or, for a repeated table, an earlier one, so the copy stops at the
+    // bitstream's last dword rather than read past the input.
+    const uint32_t hdrDwCnt = kzstdgpu_DecompressSequences_LdsFseSeg_HeaderDwCount;
+    const uint32_t hdrLastDword = (seqRef.src.offs + seqRef.src.size - 1u) >> 2u;
+    for (uint32_t k = laneIdx; k < 3u * hdrDwCnt; k += laneCnt)
+    {
+        const uint32_t t = k / hdrDwCnt;
+        const uint32_t hdr = t == 0 ? hdrLLen : (t == 1 ? hdrOffs : hdrMLen);
+        if (hdr < kzstdgpu_DecompressSequences_LdsFseSeg_TableDefault)
+        {
+            const uint32_t dword = (hdr >> 2u) + (k % hdrDwCnt);
+            zstdgpu_LdsStoreU32(GS_FseTableLLen + k, dword <= hdrLastDword ? zstdgpu_ByteOffsetLoadU32(srt.inCompressedData, dword << 2u) : 0u);
+        }
+    }
     GroupMemoryBarrierWithGroupSync();
-    zstdgpu_FseTable_Build(srt, seqRef.fseOffs, 0, GS_FseTableOffs, GS_FseTableBuild, laneIdx, laneCnt, true, 1);
+
+    // A lane per table parses its header, or copies the default distribution, and stores the description. The ML
+    // and LL probabilities go to the OF table's region, the OF probabilities to their own.
+    for (uint32_t t = laneIdx; t < 3u; t += laneCnt)
+    {
+        const uint32_t hdr = t == 0 ? hdrLLen : (t == 1 ? hdrOffs : hdrMLen);
+        const zstdgpu_lds_uintptr_t probs = t == 0 ? GS_FseTableOffs + kzstdgpu_DecompressSequences_LdsFseSeg_ProbsLLenOffset
+                                          : (t == 1 ? GS_FseProbsOffs
+                                                    : GS_FseTableOffs + kzstdgpu_DecompressSequences_LdsFseSeg_ProbsMLenOffset);
+        uint32_t info = 0;
+        if (hdr < kzstdgpu_DecompressSequences_LdsFseSeg_TableDefault)
+        {
+            const uint32_t symbolCap = t == 0 ? kzstdgpu_FseProbStride_LLen
+                                     : (t == 1 ? kzstdgpu_FseProbStride_Offs : kzstdgpu_FseProbStride_MLen);
+            const uint32_t accuracyMax = t == 0 ? kzstdgpu_FseProbMaxAccuracy_LLen
+                                       : (t == 1 ? kzstdgpu_FseProbMaxAccuracy_Offs : kzstdgpu_FseProbMaxAccuracy_MLen);
+            uint32_t accuracyLog2 = 0;
+            uint32_t symbolCount = 0;
+            zstdgpu_ParseFseHeaderFromLds(GS_FseTableLLen + t * hdrDwCnt, hdrDwCnt, (hdr & 3u) << 3u, probs, symbolCap, accuracyMax, accuracyLog2, symbolCount);
+            info = zstdgpu_CreateFseInfo(symbolCount, accuracyLog2).fseProbCountAndAccuracyLog2;
+        }
+        else if (hdr == kzstdgpu_DecompressSequences_LdsFseSeg_TableDefault)
+        {
+            const uint32_t start = t == 0 ? 0u
+                                 : (t == 1 ? kzstdgpu_FseDefaultProbCount_LLen
+                                           : kzstdgpu_FseDefaultProbCount_LLen + kzstdgpu_FseDefaultProbCount_Offs);
+            const uint32_t count = t == 0 ? kzstdgpu_FseDefaultProbCount_LLen
+                                 : (t == 1 ? kzstdgpu_FseDefaultProbCount_Offs : kzstdgpu_FseDefaultProbCount_MLen);
+            const uint32_t accuracyLog2 = t == 0 ? kzstdgpu_FseDefaultProbAccuracy_LLen
+                                        : (t == 1 ? kzstdgpu_FseDefaultProbAccuracy_Offs : kzstdgpu_FseDefaultProbAccuracy_MLen);
+            for (uint32_t i = 0; i < count; ++i)
+                zstdgpu_LdsStoreU32(probs + i, (uint32_t)kzstdgpu_FseDefaultProbs[start + i]);
+            info = zstdgpu_CreateFseInfo(count, accuracyLog2).fseProbCountAndAccuracyLog2;
+        }
+        zstdgpu_LdsStoreU32(GS_FseInfos + t, info);
+    }
     GroupMemoryBarrierWithGroupSync();
-    zstdgpu_FseTable_Build(srt, seqRef.fseMLen, 0, GS_FseTableMLen, GS_FseTableBuild, laneIdx, laneCnt, true, 2);
+
+    const uint32_t infoLLen = zstdgpu_LdsLoadU32(GS_FseInfos + 0u);
+    const uint32_t infoOffs = zstdgpu_LdsLoadU32(GS_FseInfos + 1u);
+    const uint32_t infoMLen = zstdgpu_LdsLoadU32(GS_FseInfos + 2u);
+
+    // Each build overwrites the region a later build's probabilities are not in, and the builds share the scratch,
+    // so they run in this order and each finishes before the next starts.
+    zstdgpu_FseTable_Build(srt, seqRef.fseMLen, 0, GS_FseTableMLen, GS_FseTableBuild, laneIdx, laneCnt, true, 2,
+                           GS_FseTableOffs + kzstdgpu_DecompressSequences_LdsFseSeg_ProbsMLenOffset, infoMLen);
+    GroupMemoryBarrierWithGroupSync();
+    zstdgpu_FseTable_Build(srt, seqRef.fseLLen, 0, GS_FseTableLLen, GS_FseTableBuild, laneIdx, laneCnt, true, 0,
+                           GS_FseTableOffs + kzstdgpu_DecompressSequences_LdsFseSeg_ProbsLLenOffset, infoLLen);
+    GroupMemoryBarrierWithGroupSync();
+    zstdgpu_FseTable_Build(srt, seqRef.fseOffs, 0, GS_FseTableOffs, GS_FseTableBuild, laneIdx, laneCnt, true, 1,
+                           GS_FseProbsOffs, infoOffs);
     GroupMemoryBarrierWithGroupSync();
 
     // NOTE: the final block size will be computed as SUM(literalSize, totalMLen)
@@ -4956,9 +5098,9 @@ static void zstdgpu_ShaderEntry_DecompressSequences_LdsFseSeg(ZSTDGPU_PARAM_INOU
     const uint32_t seqCnt = dst.size;
     const uint32_t streamEnd = dst.offs + seqCnt;
 
-    const uint32_t accuracyLLen = srt.inFseInfos[seqRef.fseLLen].fseProbCountAndAccuracyLog2 >> 8;
-    const uint32_t accuracyOffs = srt.inFseInfos[seqRef.fseOffs].fseProbCountAndAccuracyLog2 >> 8;
-    const uint32_t accuracyMLen = srt.inFseInfos[seqRef.fseMLen].fseProbCountAndAccuracyLog2 >> 8;
+    const uint32_t accuracyLLen = infoLLen >> 8;
+    const uint32_t accuracyOffs = infoOffs >> 8;
+    const uint32_t accuracyMLen = infoMLen >> 8;
     // A state always falls inside its table; the masks only keep a malformed stream inside LDS.
     const uint32_t maskLLen = (1u << accuracyLLen) - 1u;
     const uint32_t maskOffs = (1u << accuracyOffs) - 1u;

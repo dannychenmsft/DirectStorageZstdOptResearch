@@ -3369,7 +3369,7 @@ void zstdgpu_SubmitStage0(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         const uint32_t initResourcesStage = 0;
 
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Init Resources :: Stage 0]");
-        zstdgpu_Bind_InitResources_Stage0(cmdList, req->srts, req->resData.gpuOnly, initResourcesStage);
+        zstdgpu_Bind_InitResources_Stage0(cmdList, req->srts, req->resData.gpuOnly, initResourcesStage, req->DecompressSequences_BuildsSeqTables ? 1u : 0u);
         ZSTDGPU_KERNEL_SCOPE(InitResources_CountBlocks, cmdList,
             cmdList->Dispatch(zstdgpu_InitResources_GetDispatchSizeX(initResourcesStage), 1, 1);
         );
@@ -3666,7 +3666,7 @@ void zstdgpu_SubmitStage1(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
         const uint32_t initResourcesStage = 1;
 
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Init Resources :: Stage 1]");
-        zstdgpu_Bind_InitResources_Stage1(cmdList, req->srts, req->resData.gpuOnly, initResourcesStage);
+        zstdgpu_Bind_InitResources_Stage1(cmdList, req->srts, req->resData.gpuOnly, initResourcesStage, req->DecompressSequences_BuildsSeqTables ? 1u : 0u);
         ZSTDGPU_KERNEL_SCOPE(InitResources, cmdList,
             cmdList->Dispatch(zstdgpu_InitResources_GetDispatchSizeX(initResourcesStage), 1, 1);
         );
@@ -3834,7 +3834,9 @@ void zstdgpu_SubmitStage1(zstdgpu_PerRequestContext req, ID3D12GraphicsCommandLi
 
     {
         PIXBeginEvent(cmdList, PIX_COLOR_DEFAULT, L"[Parse Compressed Blocks]");
-        zstdgpu_Bind_ParseCompressedBlocks_Stage1(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize, req->zstdFrameCount, req->DecompressLiterals_BuildsHufWeights ? 1u : 0u);
+        // The LdsFseSeg [Decompress Sequences] kernel parses the LL/OF/ML FSE headers itself.
+        zstdgpu_Bind_ParseCompressedBlocks_Stage1(cmdList, req->srts, req->resData.gpuOnly, req->resInfo.CompressedData_ByteSize, req->zstdFrameCount, req->DecompressLiterals_BuildsHufWeights ? 1u : 0u,
+                                                  req->DecompressSequences_BuildsSeqTables ? 1u : 0u);
         // NOTE: Slots 0 (tgOffset) and 1 (workItemCount) are set by command signature via indirect dispatch
 
         ZSTDGPU_KERNEL_SCOPE(ParseCompressedBlocks, cmdList,
@@ -4628,6 +4630,12 @@ ZSTDGPU_API uint32_t zstdgpu_RetrieveGpuResults(zstdgpu_ResourceDataCpu *outGpuR
         // The literal kernel decoded the Huffman weights in LDS, so these buffers hold nothing to validate.
         outGpuResources->DecompressedHuffmanWeights = NULL;
         outGpuResources->DecompressedHuffmanWeightCount = NULL;
+    }
+    if (req->DecompressSequences_BuildsSeqTables)
+    {
+        // [Decompress Sequences] parsed the LL/OF/ML headers itself: FseProbs holds no sequence probabilities, and
+        // the FseInfos entries of FSE-compressed LL/OF/ML tables hold header offsets.
+        outGpuResources->FseProbs = NULL;
     }
     return 1;
 #else

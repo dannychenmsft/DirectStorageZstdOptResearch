@@ -312,6 +312,7 @@ typedef struct zstdgpu_InitResources_SRT
     ZSTDGPU_RW_BUFFER(uint32_t)                             inoutFseElems;
     ZSTDGPU_RW_BUFFER(zstdgpu_Counters)                     inoutCounters;
     uint32_t                                                initResourcesStage;
+    uint32_t                                                fseHeadersInKernel;
 } zstdgpu_InitResources_SRT;
 
 typedef struct zstdgpu_ParseCompressedBlocks_SRT
@@ -350,6 +351,7 @@ typedef struct zstdgpu_ParseCompressedBlocks_SRT
     uint32_t                                                compressedBufferSizeInBytes;
     uint32_t                                                frameCount;
     uint32_t                                                hufWeightsInKernel;
+    uint32_t                                                fseHeadersInKernel;
     uint32_t                                                compressedBlockCount;
 } zstdgpu_ParseCompressedBlocks_SRT;
 

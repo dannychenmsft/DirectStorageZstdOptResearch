@@ -352,7 +352,12 @@ static void zstdgpu_ResourceInfo_Stage_1_InitSize(zstdgpu_ResourceInfo *outInfo,
     const uint32_t SeqFseElemMaxCount = kzstdgpu_FseElemMaxCount_LLen + kzstdgpu_FseElemMaxCount_Offs + kzstdgpu_FseElemMaxCount_MLen;
     const uint32_t NonRLE_FseTableCount = cmpBlockCount * 4 + 3; // 4 FSE tables per compressed block (Huff, LLen, Offs, MLen) + 3 default tables for (LLen, Offs, MLen);
     const uint32_t FseTable_Count = kzstdgpu_FseRleTableCount + NonRLE_FseTableCount;
-    const uint32_t FseProbs_Count = zstdgpu_FseProbCount(cmpBlockCount);
+    // A [Decompress Sequences] kernel that builds the sequence tables in LDS also parses their headers itself
+    // (`fseHeadersInKernel`), so FseProbs only holds the Huffman weight probabilities, which lead the layout, unless
+    // the literal kernel decodes those itself too; a few elements keep the buffer bindable.
+    const uint32_t FseProbs_Count = seqTablesInKernel
+                                  ? zstdgpu_MaxU32(4u, hufWeightsInKernel ? 0u : cmpBlockCount * kzstdgpu_FseProbStride_HufW)
+                                  : zstdgpu_FseProbCount(cmpBlockCount);
     // With the FSE arena (non-zero capacity), or with a [Decompress Sequences] kernel that builds the sequence
     // tables in LDS, only the RLE and Huffman weight tables (which lead the layout) are persisted. When the literal
     // kernel also decodes the Huffman weights itself, only the RLE tables remain.

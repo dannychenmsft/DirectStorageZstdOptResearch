@@ -15,6 +15,4 @@
  */
 
 #define MAX_COPY_SIZE 32
-// A one-slot window keeps chunks small, which retires dependent matches sooner on 32-lane waves.
-#define ZSTDGPU_EXECUTE_SEQUENCES_SLOTS 1u
 #include "ZstdGpuExecuteSequences.hlsli"

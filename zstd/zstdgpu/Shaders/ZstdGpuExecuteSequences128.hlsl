@@ -15,4 +15,6 @@
  */
 
 #define MAX_COPY_SIZE 128
+#define ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+#define ZSTDGPU_EXECUTE_SEQUENCES_BLIND_EDGES
 #include "ZstdGpuExecuteSequences.hlsli"

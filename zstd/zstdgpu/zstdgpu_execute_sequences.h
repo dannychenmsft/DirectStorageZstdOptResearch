@@ -6,25 +6,36 @@
 #ifndef ZSTDGPU_EXECUTE_SEQUENCES_H
 #define ZSTDGPU_EXECUTE_SEQUENCES_H
 
-// One wave owns a frame; only the chunk's output starts need LDS for dependency lookup.
+// Variant options, set by the shader before including this header:
+// - ZSTDGPU_EXECUTE_SEQUENCES_CHUNK_SIZE: the most sequences per chunk; a bound below 128 drops unused dependency mask
+//   words.
+// - ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS: each lane copies its own matches and the dependency state is packed, which
+//   keeps fewer registers live than the wave sharing long matches.
+// - ZSTDGPU_EXECUTE_SEQUENCES_BLIND_EDGES: a literal edge word whose other bytes belong to a pending match is written
+//   with one exchange instead of a masked merge.
+
+// One wave owns a frame; only the chunk's output starts need LDS for dependency lookup. A one-slot window keeps chunks
+// small, which retires dependent matches sooner.
 #ifndef ZSTDGPU_EXECUTE_SEQUENCES_SLOTS
-#   define ZSTDGPU_EXECUTE_SEQUENCES_SLOTS 4u
+#   define ZSTDGPU_EXECUTE_SEQUENCES_SLOTS 1u
 #endif
-static const uint32_t kzstdgpu_ExecuteSequences_ChunkSize = 128u;
+#ifndef ZSTDGPU_EXECUTE_SEQUENCES_CHUNK_SIZE
+#   define ZSTDGPU_EXECUTE_SEQUENCES_CHUNK_SIZE 128u
+#endif
+static const uint32_t kzstdgpu_ExecuteSequences_ChunkSize = ZSTDGPU_EXECUTE_SEQUENCES_CHUNK_SIZE;
 static const uint32_t kzstdgpu_ExecuteSequences_LdsSize = kzstdgpu_ExecuteSequences_ChunkSize;
 static const uint32_t kzstdgpu_ExecuteSequences_MaxSlots = ZSTDGPU_EXECUTE_SEQUENCES_SLOTS;
 static const uint32_t kzstdgpu_ExecuteSequences_CoopMinLen = 128u;
-
-// Only the frame's wave reads its output. With ZSTDGPU_EXECUTE_SEQUENCES_WAVE_ORDERED, cross-lane reads instead rely
-// on that wave's memory operations completing in program order, as the original executor's match copy does, which
-// avoids a fence per retirement round on drivers where UAV fences are expensive.
-#ifdef ZSTDGPU_EXECUTE_SEQUENCES_WAVE_ORDERED
-#   define zstdgpu_ExecuteSequences_OutputBarrier()
-#   define zstdgpu_ExecuteSequences_OutputLdsBarrier() GroupMemoryBarrier()
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_BLIND_EDGES
+static const bool kzstdgpu_ExecuteSequences_BlindEdges = true;
 #else
-#   define zstdgpu_ExecuteSequences_OutputBarrier() DeviceMemoryBarrier()
-#   define zstdgpu_ExecuteSequences_OutputLdsBarrier() AllMemoryBarrier()
+static const bool kzstdgpu_ExecuteSequences_BlindEdges = false;
 #endif
+
+// Only the frame's wave reads its output, so cross-lane reads rely on that wave's memory operations completing in
+// program order, as the original executor's match copy does, instead of a UAV fence per retirement round.
+#define zstdgpu_ExecuteSequences_OutputBarrier()
+#define zstdgpu_ExecuteSequences_OutputLdsBarrier() GroupMemoryBarrier()
 
 static uint32_t zstdgpu_ExecuteSequences_LoadWord(ByteAddressBuffer src, uint32_t pos, uint32_t count = 4u)
 {
@@ -89,13 +100,31 @@ static void zstdgpu_ExecuteSequences_StoreMasked(RWByteAddressBuffer dst, uint32
     dst.InterlockedOr(pos, value & mask, unused);
 }
 
+static void zstdgpu_ExecuteSequences_StoreEdge(
+    RWByteAddressBuffer dst,
+    uint32_t pos,
+    uint32_t value,
+    uint32_t mask,
+    bool blind)
+{
+    // A blind edge's other bytes belong to a pending match, which rewrites them later. One exchange avoids mixing a
+    // plain store with the later masked merge on the same word, which is slow on some GPUs.
+    uint32_t unused;
+    if (blind)
+        dst.InterlockedExchange(pos, value, unused);
+    else
+        zstdgpu_ExecuteSequences_StoreMasked(dst, pos, value, mask);
+}
+
 #define ZSTDGPU_EXECUTE_SEQUENCES_COPY(SrcType)                                                                  \
     static void zstdgpu_ExecuteSequences_Copy(                                                                   \
         RWByteAddressBuffer dst,                                                                                 \
         uint32_t dstOfs,                                                                                         \
         SrcType src,                                                                                             \
         uint32_t srcOfs,                                                                                         \
-        uint32_t count)                                                                                          \
+        uint32_t count,                                                                                          \
+        bool blindHead = false,                                                                                  \
+        bool blindTail = false)                                                                                  \
     {                                                                                                            \
         if (count == 0u)                                                                                         \
             return;                                                                                              \
@@ -105,11 +134,12 @@ static void zstdgpu_ExecuteSequences_StoreMasked(RWByteAddressBuffer dst, uint32
         if (head != 0u)                                                                                          \
         {                                                                                                        \
             const uint32_t word = p - head;                                                                      \
-            zstdgpu_ExecuteSequences_StoreMasked(                                                                \
+            zstdgpu_ExecuteSequences_StoreEdge(                                                                  \
                 dst,                                                                                             \
                 word,                                                                                            \
                 zstdgpu_ExecuteSequences_LoadWord(src, srcOfs, zstdgpu_MinU32(count, 4u - head)) << (head * 8u), \
-                zstdgpu_ExecuteSequences_ByteMask(head, zstdgpu_MinU32(4u, end - word)));                        \
+                zstdgpu_ExecuteSequences_ByteMask(head, zstdgpu_MinU32(4u, end - word)),                         \
+                blindHead && (end - word >= 4u || blindTail));                                                   \
             p = word + 4u;                                                                                       \
         }                                                                                                        \
         ZSTDGPU_LOOP for (; p + 16u <= end; p += 16u)                                                            \
@@ -117,18 +147,25 @@ static void zstdgpu_ExecuteSequences_StoreMasked(RWByteAddressBuffer dst, uint32
         ZSTDGPU_LOOP for (; p + 4u <= end; p += 4u)                                                              \
             dst.Store(p, zstdgpu_ExecuteSequences_LoadWord(src, srcOfs + (p - dstOfs)));                         \
         if (p < end)                                                                                             \
-            zstdgpu_ExecuteSequences_StoreMasked(                                                                \
+            zstdgpu_ExecuteSequences_StoreEdge(                                                                  \
                 dst,                                                                                             \
                 p,                                                                                               \
                 zstdgpu_ExecuteSequences_LoadWord(src, srcOfs + (p - dstOfs), end - p),                          \
-                zstdgpu_ExecuteSequences_ByteMask(0u, end - p));                                                 \
+                zstdgpu_ExecuteSequences_ByteMask(0u, end - p),                                                  \
+                blindTail);                                                                                      \
     }
 
 ZSTDGPU_EXECUTE_SEQUENCES_COPY(ByteAddressBuffer)
 ZSTDGPU_EXECUTE_SEQUENCES_COPY(RWByteAddressBuffer)
 #undef ZSTDGPU_EXECUTE_SEQUENCES_COPY
 
-static void zstdgpu_ExecuteSequences_FillWord(RWByteAddressBuffer dst, uint32_t dstOfs, uint32_t count, uint32_t value)
+static void zstdgpu_ExecuteSequences_FillWord(
+    RWByteAddressBuffer dst,
+    uint32_t dstOfs,
+    uint32_t count,
+    uint32_t value,
+    bool blindHead = false,
+    bool blindTail = false)
 {
     if (count == 0u)
         return;
@@ -138,22 +175,29 @@ static void zstdgpu_ExecuteSequences_FillWord(RWByteAddressBuffer dst, uint32_t 
     if (head != 0u)
     {
         const uint32_t word = p - head;
-        zstdgpu_ExecuteSequences_StoreMasked(
+        zstdgpu_ExecuteSequences_StoreEdge(
             dst,
             word,
             value,
-            zstdgpu_ExecuteSequences_ByteMask(head, zstdgpu_MinU32(4u, end - word)));
+            zstdgpu_ExecuteSequences_ByteMask(head, zstdgpu_MinU32(4u, end - word)),
+            blindHead && (end - word >= 4u || blindTail));
         p = word + 4u;
     }
     ZSTDGPU_LOOP for (; p + 16u <= end; p += 16u) dst.Store4(p, uint32_t4(value, value, value, value));
     ZSTDGPU_LOOP for (; p + 4u <= end; p += 4u) dst.Store(p, value);
     if (p < end)
-        zstdgpu_ExecuteSequences_StoreMasked(dst, p, value, zstdgpu_ExecuteSequences_ByteMask(0u, end - p));
+        zstdgpu_ExecuteSequences_StoreEdge(dst, p, value, zstdgpu_ExecuteSequences_ByteMask(0u, end - p), blindTail);
 }
 
-static void zstdgpu_ExecuteSequences_Fill(RWByteAddressBuffer dst, uint32_t dstOfs, uint32_t count, uint32_t symbol)
+static void zstdgpu_ExecuteSequences_Fill(
+    RWByteAddressBuffer dst,
+    uint32_t dstOfs,
+    uint32_t count,
+    uint32_t symbol,
+    bool blindHead = false,
+    bool blindTail = false)
 {
-    zstdgpu_ExecuteSequences_FillWord(dst, dstOfs, count, symbol * 0x01010101u);
+    zstdgpu_ExecuteSequences_FillWord(dst, dstOfs, count, symbol * 0x01010101u, blindHead, blindTail);
 }
 
 static void zstdgpu_ExecuteSequences_EmitPattern(
@@ -198,6 +242,34 @@ static void zstdgpu_ExecuteSequences_EmitMatch(
     uint32_t length,
     uint32_t offset)
 {
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+    if (offset == 1u || offset == 2u || offset == 4u)
+    {
+        // A one-, two- or four-byte period repeats identically in every aligned output word.
+        uint32_t value = zstdgpu_ExecuteSequences_LoadWord(dst, matchSrc, offset);
+        if (offset == 1u)
+            value = (value & 255u) * 0x01010101u;
+        else if (offset == 2u)
+            value = (value & 65535u) * 65537u;
+        const uint32_t shift = (matchDst & 3u) * 8u;
+        if (shift != 0u)
+            value = (value << shift) | (value >> (32u - shift));
+        zstdgpu_ExecuteSequences_FillWord(dst, matchDst, length, value);
+        return;
+    }
+    // Each step copies the longest prefix that does not overlap its source, so a non-overlapping match takes one step
+    // and an overlapping one doubles its copied prefix per step.
+    uint32_t src = matchSrc;
+    uint32_t filled = 0u;
+    uint32_t n = zstdgpu_MinU32(offset, length);
+    ZSTDGPU_LOOP while (filled < length)
+    {
+        zstdgpu_ExecuteSequences_Copy(dst, matchDst + filled, dst, src, n);
+        filled += n;
+        src = matchDst;
+        n = zstdgpu_MinU32(filled, length - filled);
+    }
+#else
     if (offset >= length)
         zstdgpu_ExecuteSequences_Copy(dst, matchDst, dst, matchSrc, length);
     else if (offset == 1u)
@@ -210,16 +282,35 @@ static void zstdgpu_ExecuteSequences_EmitMatch(
         zstdgpu_ExecuteSequences_EmitPattern(dst, matchDst, matchSrc, offset, 0u, length);
     else
         zstdgpu_ExecuteSequences_Tile(dst, matchDst, matchSrc, offset, 0u, length);
+#endif
+}
+
+static uint32_t4 zstdgpu_ExecuteSequences_ChunkBits(uint32_t4 mask)
+{
+    return uint32_t4(
+        mask.x,
+        kzstdgpu_ExecuteSequences_ChunkSize > 32u ? mask.y : 0u,
+        kzstdgpu_ExecuteSequences_ChunkSize > 64u ? mask.z : 0u,
+        kzstdgpu_ExecuteSequences_ChunkSize > 96u ? mask.w : 0u);
 }
 
 static uint32_t zstdgpu_ExecuteSequences_RangeWord(uint32_t begin, uint32_t end, uint32_t word)
 {
     const uint32_t lo = word * 32u;
-    if (begin > end || end < lo || begin >= lo + 32u)
+    if (lo >= kzstdgpu_ExecuteSequences_ChunkSize || begin > end || end < lo || begin >= lo + 32u)
         return 0u;
     const uint32_t a = begin > lo ? begin - lo : 0u;
     const uint32_t b = zstdgpu_MinU32(end - lo, 31u);
     return (~0u << a) & (~0u >> (31u - b));
+}
+
+static uint32_t4 zstdgpu_ExecuteSequences_RangeMask(uint32_t begin, uint32_t end)
+{
+    return uint32_t4(
+        zstdgpu_ExecuteSequences_RangeWord(begin, end, 0u),
+        zstdgpu_ExecuteSequences_RangeWord(begin, end, 1u),
+        zstdgpu_ExecuteSequences_RangeWord(begin, end, 2u),
+        zstdgpu_ExecuteSequences_RangeWord(begin, end, 3u));
 }
 
 static uint32_t zstdgpu_ExecuteSequences_SequenceAt(ZSTDGPU_PARAM_LDS_IN(uint32_t) starts, uint32_t pos, uint32_t count)
@@ -287,10 +378,19 @@ static void zstdgpu_ExecuteSequences_Lit(
         const uint32_t n = zstdgpu_MinU32(seqEnd - seqIdx, chunkSize);
         const uint32_t chunkBase = dstOfs;
         uint32_t matchDst[kzstdgpu_ExecuteSequences_MaxSlots];
+#ifndef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
         uint32_t matchSrc[kzstdgpu_ExecuteSequences_MaxSlots];
+#endif
         uint32_t matchLen[kzstdgpu_ExecuteSequences_MaxSlots];
         uint32_t offset[kzstdgpu_ExecuteSequences_MaxSlots];
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+        // Each slot's blocking sequence range [k0, k1] packed as `k0 | (k1 << 16)`; its mask is rebuilt per round.
+        uint32_t blockers[kzstdgpu_ExecuteSequences_MaxSlots];
+#   define zstdgpu_ExecuteSequences_MatchSrc(s) (matchDst[s] - offset[s])
+#else
         uint32_t4 blockers[kzstdgpu_ExecuteSequences_MaxSlots];
+#   define zstdgpu_ExecuteSequences_MatchSrc(s) matchSrc[s]
+#endif
 
         ZSTDGPU_UNROLL for (uint32_t s = 0u; s < kzstdgpu_ExecuteSequences_MaxSlots; ++s)
         {
@@ -312,19 +412,30 @@ static void zstdgpu_ExecuteSequences_Lit(
                 // not spin in the tiler or read below address zero, so such a match emits nothing.
                 const bool validMatch = offset[s] != 0u && offset[s] <= matchDst[s];
                 matchLen[s] = validMatch && matchDst[s] < dstEnd ? zstdgpu_MinU32(ml, dstEnd - matchDst[s]) : 0u;
+#ifndef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
                 matchSrc[s] = matchDst[s] - offset[s];
+#endif
                 uint32_t count = outStart < dstEnd ? zstdgpu_MinU32(ll, dstEnd - outStart) : 0u;
                 if (!rle)
                     count = zstdgpu_MinU32(count, litStart < litBufEnd ? litBufEnd - litStart : 0u);
+                // Every match of the chunk is still pending and at least three bytes long, so a literal edge word's
+                // other bytes belong to a neighbouring match that rewrites them later. Lane 0's head word can hold
+                // final output of the previous chunk.
+                const bool blindHead = kzstdgpu_ExecuteSequences_BlindEdges && j != 0u && (outStart & ~3u) >= chunkBase;
+                const bool blindTail = kzstdgpu_ExecuteSequences_BlindEdges && matchLen[s] != 0u &&
+                                       ((outStart + count + 3u) & ~3u) <= matchDst[s] + matchLen[s];
                 if (rle)
-                    zstdgpu_ExecuteSequences_Fill(srt.inoutUnCompressedFramesData_Exec, outStart, count, symbol);
+                    zstdgpu_ExecuteSequences_Fill(
+                        srt.inoutUnCompressedFramesData_Exec, outStart, count, symbol, blindHead, blindTail);
                 else
                     zstdgpu_ExecuteSequences_Copy(
                         srt.inoutUnCompressedFramesData_Exec,
                         outStart,
                         literals,
                         litStart,
-                        count);
+                        count,
+                        blindHead,
+                        blindTail);
                 dstOfs += WaveActiveSum(ll + ml);
                 litOfs += WaveActiveSum(ll);
             }
@@ -336,26 +447,23 @@ static void zstdgpu_ExecuteSequences_Lit(
             if (s < slots)
             {
                 const uint32_t j = s * width + lane;
-                const uint32_t srcEnd = matchSrc[s] + zstdgpu_MinU32(offset[s], matchLen[s]);
+                const uint32_t matchSrcS = zstdgpu_ExecuteSequences_MatchSrc(s);
+                const uint32_t srcEnd = matchSrcS + zstdgpu_MinU32(offset[s], matchLen[s]);
                 uint32_t k0 = 1u;
                 uint32_t k1 = 0u;
                 if (j < n && j != 0u && matchLen[s] != 0u && srcEnd > chunkBase)
                 {
-                    k0 = matchSrc[s] <= chunkBase ? 0u : zstdgpu_ExecuteSequences_SequenceAt(starts, matchSrc[s], n);
+                    k0 = matchSrcS <= chunkBase ? 0u : zstdgpu_ExecuteSequences_SequenceAt(starts, matchSrcS, n);
                     k1 = zstdgpu_MinU32(j - 1u, zstdgpu_ExecuteSequences_SequenceAt(starts, srcEnd - 1u, n));
                 }
-                blockers[s] = uint32_t4(
-                    zstdgpu_ExecuteSequences_RangeWord(k0, k1, 0u),
-                    zstdgpu_ExecuteSequences_RangeWord(k0, k1, 1u),
-                    zstdgpu_ExecuteSequences_RangeWord(k0, k1, 2u),
-                    zstdgpu_ExecuteSequences_RangeWord(k0, k1, 3u));
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+                blockers[s] = k0 | (k1 << 16u);
+#else
+                blockers[s] = zstdgpu_ExecuteSequences_RangeMask(k0, k1);
+#endif
             }
         }
-        uint32_t4 pending = uint32_t4(
-            zstdgpu_ExecuteSequences_RangeWord(0u, n - 1u, 0u),
-            zstdgpu_ExecuteSequences_RangeWord(0u, n - 1u, 1u),
-            zstdgpu_ExecuteSequences_RangeWord(0u, n - 1u, 2u),
-            zstdgpu_ExecuteSequences_RangeWord(0u, n - 1u, 3u));
+        uint32_t4 pending = zstdgpu_ExecuteSequences_RangeMask(0u, n - 1u);
 
         // All literals are final. A ready match reads no pending match range; its
         // period is therefore final too, so ready matches can run concurrently.
@@ -368,10 +476,16 @@ static void zstdgpu_ExecuteSequences_Lit(
                 {
                     const uint32_t j = s * width + lane;
                     const uint32_t word = j < 32u ? pending.x : j < 64u ? pending.y : j < 96u ? pending.z : pending.w;
-                    const uint32_t blocked = (pending.x & blockers[s].x) | (pending.y & blockers[s].y) |
-                                             (pending.z & blockers[s].z) | (pending.w & blockers[s].w);
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+                    const uint32_t4 blockMask =
+                        zstdgpu_ExecuteSequences_RangeMask(blockers[s] & 65535u, blockers[s] >> 16u);
+#else
+                    const uint32_t4 blockMask = blockers[s];
+#endif
+                    const uint32_t blocked = (pending.x & blockMask.x) | (pending.y & blockMask.y) |
+                                             (pending.z & blockMask.z) | (pending.w & blockMask.w);
                     const bool ready = ((word >> (j & 31u)) & 1u) != 0u && blocked == 0u;
-                    const uint32_t4 done = WaveActiveBallot(ready);
+                    const uint32_t4 done = zstdgpu_ExecuteSequences_ChunkBits(WaveActiveBallot(ready));
                     if (width < 32u)
                     {
                         const uint32_t base = s * width;
@@ -412,6 +526,15 @@ static void zstdgpu_ExecuteSequences_Lit(
                     else
                         retired = done;
 
+#ifdef ZSTDGPU_EXECUTE_SEQUENCES_LOW_REGISTERS
+                    if (ready)
+                        zstdgpu_ExecuteSequences_EmitMatch(
+                            srt.inoutUnCompressedFramesData_Exec,
+                            matchDst[s],
+                            zstdgpu_ExecuteSequences_MatchSrc(s),
+                            matchLen[s],
+                            offset[s]);
+#else
                     const bool coop = ready && matchLen[s] >= kzstdgpu_ExecuteSequences_CoopMinLen;
                     if (ready && !coop)
                         zstdgpu_ExecuteSequences_EmitMatch(
@@ -465,6 +588,7 @@ static void zstdgpu_ExecuteSequences_Lit(
                         else
                             longMatches.w &= ~bit;
                     }
+#endif
                 }
             }
             zstdgpu_ExecuteSequences_OutputBarrier();
@@ -473,6 +597,7 @@ static void zstdgpu_ExecuteSequences_Lit(
             pending.z &= ~retired.z;
             pending.w &= ~retired.w;
         }
+#undef zstdgpu_ExecuteSequences_MatchSrc
     }
     if (litOfs >= litEnd || dstOfs >= dstEnd)
         return;
